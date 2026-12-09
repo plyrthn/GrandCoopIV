@@ -9,7 +9,7 @@
 // Hashes verified against reference/natives/NativesNew.dat:
 //   485979092  = IS_NETWORK_GAME_RUNNING      (0x1CF773D4)
 //   1876575139 = NETWORK_SET_LAN_SESSION      (0x6FDA43A3, bool arg)
-//   1542063586 = NETWORK_HOST_GAME            (0x5BEA05E2, first arg = player count)
+//   1542063586 = NETWORK_HOST_GAME            (0x5BEA05E2, arg meaning unconfirmed, see below)
 //   480738964  = NETWORK_HOST_GAME_SUCCEEDED  (0x1CA77E94)
 //   1706572539 = NETWORK_IS_SESSION_STARTED   (0x65B83AFB)
 //   698834207  = NETWORK_GET_GAME_MODE        (0x29A75D1F)
@@ -40,8 +40,9 @@ public:
         iv::Call<void>(0x6FDA43A3u, true);
         LogState("after NETWORK_SET_LAN_SESSION(true)");
 
-        // host a session; first arg is a player count. Unused arg slots are zero-filled
-        // by the native context, so an arg-count mismatch is safe either way.
+        // host a session. The arg's meaning is unconfirmed: the PC handler (0xBD8630) reads
+        // several dwords off the script arg block, and gameMode tracked the value passed (15),
+        // so it may be a game type rather than a player count. hostSucceeded came back 0 in SP.
         iv::Call<void>(0x5BEA05E2u, 15);
         bool ok = iv::Call<bool>(0x1CA77E94u);
         GCIV_LOG("NetActivation: NETWORK_HOST_GAME(15) hostSucceeded=%d", ok ? 1 : 0);

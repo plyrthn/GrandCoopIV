@@ -23,7 +23,7 @@ struct ClientConfig {
     bool        autoFollowHost = true;
     bool        debugTelemetry = false;
     bool        autoUpdateLoader = true;
-    bool        enableNetworkLayer = true;
+    bool        enableNetworkLayer = false;
     bool        physicsVehicleSync = false;
 
     std::string GetIniPath() const {
