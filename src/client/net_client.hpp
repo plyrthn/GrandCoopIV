@@ -1,5 +1,6 @@
 #pragma once
 
+#include "capture.hpp"
 #include "iv_hooks.hpp"
 #include "../shared/protocol.hpp"
 
@@ -211,6 +212,7 @@ public:
                 break;
             }
             if (n < static_cast<int>(sizeof(PacketHeader))) continue;
+            Capture::Log(0, buf, static_cast<size_t>(n));
 
             PacketHeader hdr{};
             std::memcpy(&hdr, buf, sizeof(hdr));
@@ -345,6 +347,7 @@ private:
 
     void SendRaw(const void* data, size_t len) {
         if (sock_ == INVALID_SOCKET) return;
+        Capture::Log(1, data, len);
         sendto(sock_, reinterpret_cast<const char*>(data), static_cast<int>(len), 0,
                reinterpret_cast<const sockaddr*>(&serverAddr_), sizeof(serverAddr_));
     }

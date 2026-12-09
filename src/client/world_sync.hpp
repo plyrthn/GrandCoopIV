@@ -128,6 +128,10 @@ struct RemotePlayer {
     uint32_t           appliedProfileVer = 0;
     uint32_t           lastWeapon = 0;
     uint32_t           lastTaskMs = 0;
+    uint8_t            aimMode = 0;   // 0 none, 1 aiming, 2 shooting
+    bool               collOff = false;
+    float              dbgLastHeading = 0.0f;
+    uint32_t           dbgLastHeadingMs = 0;
 };
 
 struct SyncedVehicleEntry {
@@ -135,6 +139,7 @@ struct SyncedVehicleEntry {
     SyncedVehicleData data{};
     Interp::PoseBuffer buf;
     uint32_t          lastRecvMs = 0;
+    uint32_t          lastHpApplyMs = 0;
     iv::Vehicle       handle = 0;
     uint32_t          streamingModel = 0;
     uint32_t          streamStartMs = 0;
@@ -158,6 +163,7 @@ struct SyncedPedEntry {
     uint32_t      lastKnownHealth = 200;
     uint32_t      lastTaskMs = 0;
     uint32_t      dbgLastLogMs = 0;
+    bool          hidden = false;
 };
 
 class WorldSync {
@@ -589,6 +595,11 @@ private:
         if (iv::IsCharInAir(localPed))        flags |= PF_JUMPING;
         if (iv::IsCharInMeleeCombat(localPed))flags |= PF_MELEE;
         if (iv::IsPlayerTargettingAnything(iv::GetPlayerId())) flags |= PF_AIMING;
+        else if ((GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0 && !iv::IsCharInAnyCar(localPed)) {
+            uint32_t aw = 0;
+            iv::GetCurrentCharWeapon(localPed, &aw);
+            if (aw != 0) flags |= PF_AIMING;   // free aim does not always count as targetting
+        }
         if (partnerInCutscene_ || hostCutsceneActive_) flags |= PF_IN_CUTSCENE;
 
         float speed = 0.0f;
@@ -799,14 +810,24 @@ private:
                     iv::SetCharDucking(rp.ped, wantDuck);
                 }
 
-                if (nowMs - rp.lastTaskMs >= 200) {
+                // aim and shoot tasks are long and only re-issued now and then: restarting them every few
+                // frames kept resetting the raise-weapon animation so nothing ever showed
+                const uint8_t wantMode = ((rp.state.flags & PF_SHOOTING) != 0) ? 2 : (((rp.state.flags & PF_AIMING) != 0) ? 1 : 0);
+                if (wantMode != rp.aimMode || (wantMode != 0 && nowMs - rp.lastTaskMs >= 700)) {
+                    const bool wasAiming = (rp.aimMode != 0);
+                    rp.aimMode = wantMode;
                     rp.lastTaskMs = nowMs;
-                    if ((rp.state.flags & PF_SHOOTING) != 0) {
+                    if (wantMode == 2) {
                         ++dbgRemoteShootTasks_;
-                        iv::TaskShootAtCoord(rp.ped, rp.state.aimX, rp.state.aimY, rp.state.aimZ, 300, 3);
-                    } else if ((rp.state.flags & PF_AIMING) != 0) {
-                        iv::TaskAimGunAtCoord(rp.ped, rp.state.aimX, rp.state.aimY, rp.state.aimZ, 350);
-                    } else if (speed > 0.6f) {
+                        iv::TaskShootAtCoord(rp.ped, rp.state.aimX, rp.state.aimY, rp.state.aimZ, 1500, 3);
+                    } else if (wantMode == 1) {
+                        iv::TaskAimGunAtCoord(rp.ped, rp.state.aimX, rp.state.aimY, rp.state.aimZ, 1500);
+                    } else if (wasAiming) {
+                        iv::ClearCharTasks(rp.ped);
+                    }
+                } else if (wantMode == 0 && nowMs - rp.lastTaskMs >= 200) {
+                    rp.lastTaskMs = nowMs;
+                    if (speed > 0.6f) {
                         uint32_t moveMode = (rp.state.flags & PF_ON_FOOT_SPRINT) ? 4u : ((rp.state.flags & PF_ON_FOOT_RUN) ? 3u : 2u);
                         iv::TaskGoStraightToCoord(rp.ped, tx + rp.state.velX * 0.4f, ty + rp.state.velY * 0.4f, tz, moveMode, 400);
                     }
@@ -1031,6 +1052,9 @@ private:
         iv::GetMaximumNumberOfPassengers(v, &maxP);
         dst.seatCount    = static_cast<int8_t>(std::min<uint32_t>(maxP + 1, 16));
         dst.engineHealth = iv::GetEngineHealth(v);
+    uint32_t bodyHp = 1000;
+    iv::GetCarHealth(v, &bodyHp);
+    dst.healthPct = static_cast<uint8_t>(std::clamp<uint32_t>((bodyHp * 255u + 500u) / 1000u, 1u, 255u));
 
         uint16_t flags = VF_NONE;
         iv::Ped drv = 0;
@@ -1335,6 +1359,7 @@ private:
 
             // Garbage-collect stale synced vehicles (never delete the car the local player is in)
             if (nowMs - e.lastRecvMs > 3500 && e.handle != localVeh) {
+                GCIV_DBG("[GCDBG] veh net=%u dropped: no update for %ums", e.netId, static_cast<unsigned>(nowMs - e.lastRecvMs));
                 if (!isHost && iv::DoesVehicleExist(e.handle)) {
                     iv::Vehicle copy = e.handle;
                     iv::DeleteCar(&copy);
@@ -1367,6 +1392,7 @@ private:
                     continue;
                 }
                 iv::SetCarAsMissionCar(v);
+                iv::SetCarProofs(v, false, true, false, true, false);
                 iv::SetVehicleQuaternion(v, e.data.qx, e.data.qy, e.data.qz, e.data.qw);
                 iv::ChangeCarColour(v, e.data.color1, e.data.color2);
                 iv::SetExtraCarColours(v, e.data.color3, e.data.color4);
@@ -1477,8 +1503,24 @@ private:
                 e.lastC3 = e.data.color3;
                 e.lastC4 = e.data.color4;
             }
-            if ((e.data.flags & VF_DEAD) != 0 && !iv::IsCarDead(e.handle)) {
-                iv::ExplodeCar(e.handle, true, false);
+            // the owner's car is the real one: mirror its health, and rebuild a copy that blew up on its own
+            if ((e.data.flags & VF_DEAD) != 0) {
+                if (!iv::IsCarDead(e.handle)) iv::ExplodeCar(e.handle, true, false);
+            } else if (iv::IsCarDead(e.handle)) {
+                GCIV_DBG("[GCDBG] veh net=%u copy died locally but the owner's car is alive, rebuilding", e.netId);
+                iv::Vehicle dead = e.handle;
+                iv::DeleteCar(&dead);
+                e.handle = 0;
+            } else if (e.data.healthPct != 0 && nowMs - e.lastHpApplyMs >= 250) {
+                e.lastHpApplyMs = nowMs;
+                const uint32_t want = (static_cast<uint32_t>(e.data.healthPct) * 1000u + 127u) / 255u;
+                uint32_t have = 1000;
+                iv::GetCarHealth(e.handle, &have);
+                if (have + 40 < want || have > want + 40) {
+                    iv::SetCarHealth(e.handle, want);
+                    e.lastKnownHealth = want;
+                }
+                if (e.data.engineHealth > 0.0f) iv::SetEngineHealth(e.handle, e.data.engineHealth);
             }
 
             ++it;
@@ -1613,12 +1655,22 @@ private:
                 iv::Vehicle v = GetLocalVehicleByNetId(e.data.vehNetId, false);
                 if (iv::DoesVehicleExist(v)) {
                     inVeh = true;
-                    if (!iv::IsCharInCar(e.handle, v)) {
-                        if (e.data.seatIndex < 0) iv::WarpCharIntoCar(e.handle, v);
-                        else iv::WarpCharIntoCarAsPassenger(e.handle, v, static_cast<uint32_t>(e.data.seatIndex));
-                        if (!iv::IsCharInCar(e.handle, v) && nowMs - e.dbgLastLogMs >= 2000) {
+                    if (SeatPedInVehicle(e.handle, v, e.data.seatIndex)) {
+                        if (e.hidden) {
+                            iv::SetCharVisible(e.handle, true);
+                            iv::SetCharCollision(e.handle, true);
+                            e.hidden = false;
+                        }
+                    } else {
+                        // car is full here: keep the ped out of sight instead of standing on the roof
+                        if (!e.hidden) {
+                            iv::SetCharVisible(e.handle, false);
+                            iv::SetCharCollision(e.handle, false);
+                            e.hidden = true;
+                        }
+                        if (nowMs - e.dbgLastLogMs >= 2000) {
                             e.dbgLastLogMs = nowMs;
-                            GCIV_DBG("[GCDBG] ped net=%u failed to seat in veh net=%u (seat=%d)",
+                            GCIV_DBG("[GCDBG] ped net=%u no free seat in veh net=%u (seat=%d), hidden",
                                      e.netId, e.data.vehNetId, static_cast<int>(e.data.seatIndex));
                         }
                     }
@@ -1630,6 +1682,11 @@ private:
             }
 
             if (!inVeh) {
+                if (e.hidden) {
+                    iv::SetCharVisible(e.handle, true);
+                    iv::SetCharCollision(e.handle, true);
+                    e.hidden = false;
+                }
                 if (iv::IsCharInAnyCar(e.handle)) {
                     iv::WarpCharFromCarToCoord(e.handle, e.data.posX, e.data.posY, e.data.posZ);
                 }
@@ -1654,14 +1711,50 @@ private:
                     iv::SetCharHeading(e.handle, Math::LerpAngleDeg(ch, th, a));
                 }
 
-                if ((e.data.flags & NPF_SHOOTING) != 0 && (nowMs - e.lastTaskMs >= 300)) {
+                const float hs = std::sqrt(e.data.velX * e.data.velX + e.data.velY * e.data.velY);
+                if ((e.data.flags & NPF_SHOOTING) != 0) {
+                    if (nowMs - e.lastTaskMs >= 300) {
+                        e.lastTaskMs = nowMs;
+                        iv::TaskShootAtCoord(e.handle, e.data.aimX, e.data.aimY, e.data.aimZ, 350, 3);
+                    }
+                } else if (hs > 0.6f && nowMs - e.lastTaskMs >= 400) {
+                    // without a locomotion task the ped is just dragged along and slides
                     e.lastTaskMs = nowMs;
-                    iv::TaskShootAtCoord(e.handle, e.data.aimX, e.data.aimY, e.data.aimZ, 350, 3);
+                    const uint32_t mode = (hs > 4.2f) ? 4u : ((hs > 1.8f) ? 3u : 2u);
+                    iv::TaskGoStraightToCoord(e.handle, tx + e.data.velX * 0.5f, ty + e.data.velY * 0.5f, tz, mode, 600);
                 }
             }
 
             ++it;
         }
+    }
+
+    // seats a synced ped in its own seat, else any free one; false when the car is full
+    bool SeatPedInVehicle(iv::Ped ped, iv::Vehicle v, int seat) {
+        if (iv::IsCharInCar(ped, v)) return true;
+        iv::Ped drv = 0;
+        iv::GetDriverOfCar(v, &drv);
+        const bool driverFree = !iv::DoesCharExist(drv);
+        if (seat < 0 && driverFree) {
+            iv::WarpCharIntoCar(ped, v);
+            if (iv::IsCharInCar(ped, v)) return true;
+        }
+        uint32_t maxP = 0;
+        iv::GetMaximumNumberOfPassengers(v, &maxP);
+        if (seat >= 0 && iv::IsCarPassengerSeatFree(v, static_cast<uint32_t>(seat))) {
+            iv::WarpCharIntoCarAsPassenger(ped, v, static_cast<uint32_t>(seat));
+            if (iv::IsCharInCar(ped, v)) return true;
+        }
+        for (uint32_t s = 0; s < std::min<uint32_t>(maxP, 8); ++s) {
+            if (!iv::IsCarPassengerSeatFree(v, s)) continue;
+            iv::WarpCharIntoCarAsPassenger(ped, v, s);
+            if (iv::IsCharInCar(ped, v)) return true;
+        }
+        if (driverFree) {
+            iv::WarpCharIntoCar(ped, v);
+            if (iv::IsCharInCar(ped, v)) return true;
+        }
+        return false;
     }
 
     void CheckPartnerVehicleDamage(iv::Ped localPed, NetClient& net) {

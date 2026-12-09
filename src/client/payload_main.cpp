@@ -2,6 +2,7 @@
 #define GCIV_PAYLOAD_DLL
 #endif
 
+#include "capture.hpp"
 #include "iv_hooks.hpp"
 #include "iv_natives.hpp"
 #include "config.hpp"
@@ -73,6 +74,7 @@ public:
         });
 
         initialized_ = true;
+        Capture::SetDir(hostApi_.pluginsDir);
 
         if (hostApi_.autoConnectNow != 0) {
             uint8_t ep = static_cast<uint8_t>(IVHooks::Instance().GetCurrentEpisodeMemory());
@@ -166,6 +168,23 @@ public:
         wasConnected_ = isConn;
 
 #ifdef GCIV_DEBUG
+        // local ground truth next to the packet capture, twice a second
+        if (nowMs - dbgNoteMs_ >= 500 && isConn) {
+            dbgNoteMs_ = nowMs;
+            iv::Ped lp = iv::GetLocalPlayerPed();
+            float x = 0, y = 0, z = 0, h = 0;
+            uint32_t hp = 0, wep = 0;
+            iv::GetCharCoordinates(lp, &x, &y, &z);
+            iv::GetCharHeading(lp, &h);
+            iv::GetCharHealth(lp, &hp);
+            iv::GetCurrentCharWeapon(lp, &wep);
+            char note[200];
+            std::snprintf(note, sizeof(note), "LOCAL t=%u pos=%.2f,%.2f,%.2f hdg=%.1f hp=%u wep=%u inCar=%d aim=%d shoot=%d melee=%d dead=%d",
+                          nowMs, x, y, z, h, hp, wep, iv::IsCharInAnyCar(lp) ? 1 : 0,
+                          iv::IsPlayerTargettingAnything(iv::GetPlayerId()) ? 1 : 0, iv::IsCharShooting(lp) ? 1 : 0,
+                          iv::IsCharInMeleeCombat(lp) ? 1 : 0, iv::IsCharDead(lp) ? 1 : 0);
+            Capture::Note(note);
+        }
         if (!dbgStructDumpDone_) {
             if (dbgFirstTickMs_ == 0) dbgFirstTickMs_ = nowMs;
             if (nowMs - dbgFirstTickMs_ > 15000) {
@@ -210,6 +229,7 @@ public:
     void Shutdown() {
         if (!initialized_) return;
         shuttingDown_.store(true);
+        Capture::Close();
         GCIV_LOG("Payload: Shutting down cleanly for unload/hot-reload...");
 
         // Send Disconnect packet & close UDP socket cleanly
@@ -405,6 +425,7 @@ private:
     std::atomic<bool> inTick_{ false };
     bool              dbgStructDumpDone_  = false;
     uint32_t          dbgFirstTickMs_     = 0;
+    uint32_t          dbgNoteMs_          = 0;
     bool              wasConnected_       = false;
     uint32_t          dbgNetProbeMs_      = 0;
     int               dbgNetProbeRounds_  = 0;

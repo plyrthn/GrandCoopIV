@@ -211,7 +211,7 @@ struct SyncedVehicleData {
     uint8_t  color3;
     uint8_t  color4;
     int8_t   seatCount;
-    uint8_t  reserved;
+    uint8_t  healthPct;   // body health 1..255 = 0..100%, 0 = unknown
     float    posX, posY, posZ;
     float    velX, velY, velZ;
     float    qx, qy, qz, qw;
