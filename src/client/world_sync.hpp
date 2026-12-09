@@ -417,6 +417,15 @@ public:
             char nameBuf[49] = {};
             std::memcpy(nameBuf, ce.cutsceneName, 48);
             if (nameBuf[0] == '\0') return;
+            // cutscene names are printable ASCII; drop anything else so a corrupt or
+            // hostile packet can't feed a bad string into the cutscene natives
+            for (char* c = nameBuf; *c; ++c) {
+                unsigned char u = static_cast<unsigned char>(*c);
+                if (u < 0x20 || u > 0x7E) {
+                    GCIV_LOG("WorldSync: dropping cutscene event, non-printable name");
+                    return;
+                }
+            }
             GCIV_LOG("WorldSync: Starting synced cutscene '%s'", nameBuf);
             GCIV_DBG("[GCDBG] cutscene start: partnerIn=%d loaded=%d finished=%d curName='%s'",
                      partnerInCutscene_ ? 1 : 0, iv::HasCutsceneLoaded() ? 1 : 0, iv::HasCutsceneFinished() ? 1 : 0,
