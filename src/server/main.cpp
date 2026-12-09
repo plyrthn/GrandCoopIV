@@ -37,6 +37,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <deque>
 #include <fstream>
 #include <iostream>
@@ -205,6 +206,52 @@ std::string formatIp(uint32_t ipHostOrder) {
                   ipHostOrder & 0xFFu);
     return std::string(buf);
 }
+
+// Every datagram the server receives or sends goes to captures/server_<time>.cap (same record layout as the client
+// capture, read with tools/capdump.py). dir 0 = received from a client, 1 = sent to a client; the high byte of the
+// dir field is the client id. Set GCIV_CAPTURE=0 to turn it off.
+struct ServerCapture {
+    FILE*    f = nullptr;
+    uint64_t bytes = 0;
+    uint32_t count = 0;
+    bool     off = false;
+
+    void log(uint8_t dir, uint8_t cid, const void* d, size_t n) {
+        if (off || n > 0xFFFF || bytes > (2000ull << 20)) return;
+        if (!f) {
+            const char* e = std::getenv("GCIV_CAPTURE");
+            if (e && e[0] == '0') { off = true; return; }
+            makeDir("captures");
+            char name[96];
+            std::time_t t = std::time(nullptr);
+            std::tm tmv{};
+#ifdef _WIN32
+            localtime_s(&tmv, &t);
+#else
+            localtime_r(&t, &tmv);
+#endif
+            std::strftime(name, sizeof(name), "captures/server_%Y%m%d_%H%M%S.cap", &tmv);
+            f = std::fopen(name, "wb");
+            if (!f) { off = true; return; }
+            const uint32_t hdr[2] = { 0x50414347u, 1u };
+            std::fwrite(hdr, 4, 2, f);
+        }
+        const uint64_t ms = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
+        const uint32_t tick = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
+        const uint16_t dc = static_cast<uint16_t>(dir | (static_cast<uint16_t>(cid) << 8));
+        const uint16_t l = static_cast<uint16_t>(n);
+        std::fwrite(&ms, 8, 1, f);
+        std::fwrite(&tick, 4, 1, f);
+        std::fwrite(&dc, 2, 1, f);
+        std::fwrite(&l, 2, 1, f);
+        if (n) std::fwrite(d, 1, n, f);
+        bytes += 16 + n;
+        if ((++count & 31u) == 0) std::fflush(f);
+    }
+};
+ServerCapture g_cap;
 
 std::string getExecutableDir() {
 #ifdef _WIN32
@@ -873,6 +920,13 @@ private:
         if (sock_ == INVALID_SOCK || len == 0 || len > static_cast<size_t>(gciv::MAX_PACKET_BYTES)) {
             return;
         }
+        {
+            EndpointKey dk{};
+            dk.ip = ntohl(addr.sin_addr.s_addr);
+            dk.port = ntohs(addr.sin_port);
+            auto dit = endpointToId_.find(dk);
+            g_cap.log(1, dit != endpointToId_.end() ? static_cast<uint8_t>(dit->second) : 0, data, len);
+        }
         sendto(sock_, reinterpret_cast<const char*>(data), static_cast<int>(len), 0,
                reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
     }
@@ -1064,6 +1118,7 @@ private:
         ep.port = ntohs(from.sin_port);
 
         auto epIt = endpointToId_.find(ep);
+        g_cap.log(0, epIt != endpointToId_.end() ? static_cast<uint8_t>(epIt->second) : 0, data, len);
 
         if (msgType == gciv::MsgType::ClientManifestReq) {
             if (isReliable) {
