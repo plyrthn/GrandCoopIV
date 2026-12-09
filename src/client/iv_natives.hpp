@@ -302,6 +302,9 @@ inline void TaskAimGunAtCoord(Ped ped, float x, float y, float z, uint32_t durat
 inline void TaskShootAtCoord(Ped ped, float x, float y, float z, uint32_t durationMs, uint32_t shootMode = 3) {
     Call<void>(0x705231A9u, ped, x, y, z, durationMs, shootMode);
 }
+inline void TaskCombat(Ped ped, Ped fightMan, int32_t durationMs, int32_t moveAnim, Ped fightMan2) {
+    Call<void>(0x1F157FD3u, ped, fightMan, durationMs, moveAnim, fightMan2);
+}
 inline void TaskStandStill(Ped ped, int32_t durationMs) {
     Call<void>(0x524C4CB5u, ped, durationMs);
 }

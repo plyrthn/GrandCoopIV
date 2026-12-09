@@ -128,7 +128,9 @@ struct RemotePlayer {
     uint32_t           appliedProfileVer = 0;
     uint32_t           lastWeapon = 0;
     uint32_t           lastTaskMs = 0;
-    uint8_t            aimMode = 0;   // 0 none, 1 aiming, 2 shooting
+    uint8_t            aimMode = 0;   // 0 none, 1 aiming, 2 shooting, 3 melee
+    uint32_t           shootUntilMs = 0;             // BulletShot-driven shoot window deadline
+    float              shootX = 0, shootY = 0, shootZ = 0; // bullet end point to shoot at
     bool               collOff = false;
     float              dbgLastHeading = 0.0f;
     uint32_t           dbgLastHeadingMs = 0;
@@ -364,6 +366,15 @@ public:
             GCIV_DBG("[GCDBG] remote bullet #%u from player %u fired locally", dbgBulletsRecv_, bs.shooterPlayerId);
         }
         iv::FireSingleBullet(bs.fromX, bs.fromY, bs.fromZ, bs.toX, bs.toY, bs.toZ, 1);
+
+        // a received shot is the shoot signal for that player's ped: open a brief
+        // shoot-at-coord window aimed at the bullet's end point
+        auto it = remotePlayers_.find(bs.shooterPlayerId);
+        if (it != remotePlayers_.end()) {
+            RemotePlayer& rp = it->second;
+            rp.shootUntilMs = GetTickCount() + 300;
+            rp.shootX = bs.toX; rp.shootY = bs.toY; rp.shootZ = bs.toZ;
+        }
     }
 
     void OnEntityDamage(const EntityDamagePayload& dmg, bool isHost) {
@@ -814,18 +825,38 @@ private:
                 }
 
                 // aim and shoot tasks are long and only re-issued now and then: restarting them every few
-                // frames kept resetting the raise-weapon animation so nothing ever showed
-                const uint8_t wantMode = ((rp.state.flags & PF_SHOOTING) != 0) ? 2 : (((rp.state.flags & PF_AIMING) != 0) ? 1 : 0);
-                if (wantMode != rp.aimMode || (wantMode != 0 && nowMs - rp.lastTaskMs >= 700)) {
-                    const bool wasAiming = (rp.aimMode != 0);
+                // frames kept resetting the raise-weapon animation so nothing ever showed. The shot signal
+                // comes from BulletShot events; the PF_SHOOTING flag was too rare in practice to drive anything
+                const bool shooting = (nowMs < rp.shootUntilMs);
+                const bool aiming   = (rp.state.flags & PF_AIMING) != 0;
+                const bool melee    = (rp.state.flags & PF_MELEE) != 0;
+                const uint8_t wantMode = shooting ? 2 : (aiming ? 1 : (melee ? 3 : 0));
+                if (wantMode != rp.aimMode || (wantMode != 0 && nowMs - rp.lastTaskMs >= 500)) {
+                    const bool wasTasked = (rp.aimMode != 0);
                     rp.aimMode = wantMode;
                     rp.lastTaskMs = nowMs;
                     if (wantMode == 2) {
                         ++dbgRemoteShootTasks_;
-                        iv::TaskShootAtCoord(rp.ped, rp.state.aimX, rp.state.aimY, rp.state.aimZ, 1500, 3);
+                        iv::TaskShootAtCoord(rp.ped, rp.shootX, rp.shootY, rp.shootZ, 350, 3);
                     } else if (wantMode == 1) {
                         iv::TaskAimGunAtCoord(rp.ped, rp.state.aimX, rp.state.aimY, rp.state.aimZ, 1500);
-                    } else if (wasAiming) {
+                    } else if (wantMode == 3) {
+                        // a null target handle could crash inside the native, so only fight a real nearby ped
+                        float mx = 0, my = 0, mz = 0;
+                        iv::GetCharCoordinates(rp.ped, &mx, &my, &mz);
+                        iv::Ped target = 0;
+                        float best = 4.0f;
+                        auto consider = [&](iv::Ped c) {
+                            if (c == 0 || c == rp.ped || !iv::DoesCharExist(c) || iv::IsCharDead(c)) return;
+                            float cx = 0, cy = 0, cz = 0;
+                            iv::GetCharCoordinates(c, &cx, &cy, &cz);
+                            float d = Math::Dist3D(mx, my, mz, cx, cy, cz);
+                            if (d < best) { best = d; target = c; }
+                        };
+                        for (const auto& kv : hostPedNetToHandle_) consider(kv.second);
+                        for (const auto& kv : partnerPeds_) consider(kv.second.handle);
+                        if (target != 0) iv::TaskCombat(rp.ped, target, 600, 1, 0);
+                    } else if (wasTasked) {
                         iv::ClearCharTasks(rp.ped);
                     }
                 } else if (wantMode == 0 && nowMs - rp.lastTaskMs >= 200) {
