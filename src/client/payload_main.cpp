@@ -106,12 +106,17 @@ public:
         rec("PED0", IVHooks::Instance().PoolObject(false, me, &sz), sz);
         std::vector<int32_t> peds, vehs;
         IVHooks::Instance().GetRawPedHandles(peds);
+        GCIV_LOG("[GCDBG] struct dump: me=%d rawPeds=%zu", me, peds.size());
+        int amb = 0, other = 0;
         for (int32_t h : peds) {
-            if (h != me && IVHooks::Instance().IsPedAmbient(h)) { rec("PED1", IVHooks::Instance().PoolObject(false, h, &sz), sz); break; }
+            const bool a = IVHooks::Instance().IsPedAmbient(h);
+            if (a && amb < 2) { rec("PED1", IVHooks::Instance().PoolObject(false, h, &sz), sz); ++amb; }
+            else if (!a && other < 3) { rec("PEDN", IVHooks::Instance().PoolObject(false, h, &sz), sz); ++other; }
         }
         IVHooks::Instance().GetRawVehicleHandles(vehs);
         if (!vehs.empty()) rec("VEH0", IVHooks::Instance().PoolObject(true, vehs[0], &sz), sz);
-        if (hostApi_.exeBase == 0x8B0000) rec("NTIM", reinterpret_cast<const uint8_t*>(0x01E31FA8), 0x80);
+        GCIV_LOG("[GCDBG] struct dump: exeBase=0x%X", static_cast<unsigned>(hostApi_.exeBase));
+        if (!IsBadReadPtr(reinterpret_cast<const void*>(0x01E31FA8), 0x80)) rec("NTIM", reinterpret_cast<const uint8_t*>(0x01E31FA8), 0x80);
         std::fclose(f);
     }
 #endif
