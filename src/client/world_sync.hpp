@@ -148,6 +148,7 @@ struct SyncedVehicleEntry {
     bool              lastLightsOn = false;
     bool              lastEngineOn = false;
     bool              lastSirenOn = false;
+    bool              lastOnFire = false;
     uint8_t           lastC1 = 255, lastC2 = 255, lastC3 = 255, lastC4 = 255;
     uint32_t          lastLightRefreshMs = 0;
     uint32_t          lastKnownHealth = 1000;
@@ -1126,6 +1127,7 @@ private:
         if (isMission) flags |= VF_MISSION_CAR;
         if (isWingman) flags |= VF_WINGMAN_CAR;
         if (iv::IsCarDead(v)) flags |= VF_DEAD;
+        if (iv::IsCarOnFire(v)) flags |= VF_ON_FIRE;
         dst.flags = flags;
     }
 
@@ -1457,6 +1459,7 @@ private:
                 e.handle = v;
                 e.lastC1 = e.data.color1; e.lastC2 = e.data.color2;
                 e.lastC3 = e.data.color3; e.lastC4 = e.data.color4;
+                e.lastOnFire = false;
                 uint32_t hp = 1000;
                 iv::GetCarHealth(v, &hp);
                 e.lastKnownHealth = hp;
@@ -1533,10 +1536,11 @@ private:
                 iv::SetCarForwardSpeed(e.handle, Math::Clamp(horizSpeed, 0.0f, 55.0f));
             }
 
-            // Steady lights, engine, siren, colors (only update on change / gentle refresh so zero flicker)
+            // Steady lights, engine, siren, fire, colors (only update on change / gentle refresh so zero flicker)
             bool lightsOn = (e.data.flags & VF_LIGHTS_ON) != 0;
             bool engineOn = (e.data.flags & VF_ENGINE_ON) != 0;
             bool sirenOn  = (e.data.flags & VF_SIREN_ON)  != 0;
+            bool onFire   = (e.data.flags & VF_ON_FIRE)   != 0;
 
             if (lightsOn != e.lastLightsOn || (nowMs - e.lastLightRefreshMs >= 1000)) {
                 e.lastLightsOn       = lightsOn;
@@ -1550,6 +1554,11 @@ private:
             if (sirenOn != e.lastSirenOn) {
                 e.lastSirenOn = sirenOn;
                 iv::SwitchCarSiren(e.handle, sirenOn);
+            }
+            if (onFire != e.lastOnFire) {
+                e.lastOnFire = onFire;
+                if (onFire) iv::StartCarFire(e.handle);
+                else        iv::ExtinguishCarFire(e.handle);
             }
             if (e.data.color1 != e.lastC1 || e.data.color2 != e.lastC2) {
                 iv::ChangeCarColour(e.handle, e.data.color1, e.data.color2);

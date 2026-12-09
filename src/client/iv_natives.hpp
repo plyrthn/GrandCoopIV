@@ -397,6 +397,18 @@ inline bool IsCarAMissionCar(Vehicle veh) {
 inline bool IsCarDead(Vehicle veh) {
     return Call<bool>(0x2AAB340Au, veh);
 }
+// Fire sync. Hashes from reference/natives/NativesNew.dat; arg counts verified
+// against the 1.2.0.59 exe handlers (all take one vehicle arg):
+// IS_CAR_ON_FIRE=412756913, START_CAR_FIRE=1030766295, EXTINGUISH_CAR_FIRE=1671696216.
+inline bool IsCarOnFire(Vehicle veh) {
+    return Call<bool>(0x189A2BB1u, veh);
+}
+inline void StartCarFire(Vehicle veh) {
+    Call<void>(0x3D703ED7u, veh);
+}
+inline void ExtinguishCarFire(Vehicle veh) {
+    Call<void>(0x63A40F58u, veh);
+}
 inline void GetCarModel(Vehicle veh, uint32_t* model) {
     Call<void>(0x5FF84497u, veh, model);
 }
