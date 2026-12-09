@@ -466,6 +466,47 @@ public:
         hookInstalled_ = false;
     }
 
+    // SET_ROOM_FOR_CHAR/CAR_BY_NAME tail-call CPhysical::ResetWaterStatus on the entity looked up from the
+    // script handle without a null check, so a handle whose ped/vehicle is gone reads [0 + 0x118] and crashes.
+    // The function is 38 bytes followed by int3 padding: rewrite it in place with a leading test ecx,ecx.
+    bool InstallNullEntityGuard() {
+        static const char* kPattern =
+            "8B 81 18 01 00 00 81 49 24 00 00 00 20 25 FF FF F7 FF 83 C8 04 "
+            "89 81 18 01 00 00 C7 81 44 01 00 00 00 00 00 00 C3";
+        constexpr size_t kLen = 38;
+        auto hits = PatternScan::FindAll(GetModuleHandleA(nullptr), kPattern);
+        if (hits.size() != 1) {
+            GCIV_LOG("Null entity guard: expected 1 match for ResetWaterStatus, found %zu; not patched", hits.size());
+            return false;
+        }
+        uint8_t* fn = reinterpret_cast<uint8_t*>(hits[0]);
+        for (size_t i = kLen; i < kLen + 4; ++i) {
+            if (fn[i] != 0xCC) {
+                GCIV_LOG("Null entity guard: no padding after ResetWaterStatus at 0x%08X; not patched",
+                         static_cast<uint32_t>(hits[0]));
+                return false;
+            }
+        }
+
+        uint8_t patch[kLen + 4];
+        patch[0] = 0x85; patch[1] = 0xC9;              // test ecx, ecx
+        patch[2] = 0x74; patch[3] = kLen - 1;          // jz -> the ret below
+        memcpy(patch + 4, fn, kLen - 1);               // original body without its ret
+        patch[kLen + 3] = 0xC3;
+
+        DWORD oldProt = 0;
+        if (!VirtualProtect(fn, kLen + 4, PAGE_EXECUTE_READWRITE, &oldProt)) {
+            GCIV_LOG("Null entity guard: VirtualProtect failed (err=%lu)", GetLastError());
+            return false;
+        }
+        memcpy(fn, patch, sizeof(patch));
+        DWORD dummy = 0;
+        VirtualProtect(fn, kLen + 4, oldProt, &dummy);
+        FlushInstructionCache(GetCurrentProcess(), fn, sizeof(patch));
+        GCIV_LOG("Null entity guard installed at 0x%08X (ResetWaterStatus)", static_cast<uint32_t>(hits[0]));
+        return true;
+    }
+
     void InstallCrashLogger() {
         prevCrashFilter_ = SetUnhandledExceptionFilter(&CrashFilterProc);
     }

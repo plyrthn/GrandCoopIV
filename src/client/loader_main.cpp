@@ -118,6 +118,7 @@ public:
             return;
         }
         IVHooks::Instance().InstallCrashLogger();
+        IVHooks::Instance().InstallNullEntityGuard();
 
         GCIV_LOG("Grand Coop IV Loader hooked cleanly. Waiting for in-game tick.");
     }
