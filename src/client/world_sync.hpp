@@ -278,15 +278,18 @@ public:
         lastWorldState_ = ws;
         hasWorldState_  = true;
 
-        // Apply weather immediately
-        iv::ForceWeatherNow(ws.weather);
+        // weather: only when it differs, a forced weather every packet keeps restarting the blend
+        uint32_t curW = 0;
+        iv::GetCurrentWeather(&curW);
+        if (curW != ws.weather) iv::ForceWeatherNow(ws.weather);
 
-        // Apply time of day if drifted by more than 1 minute
+        // time of day: follow the host to the minute, across midnight too
         uint32_t curH = 0, curM = 0;
         iv::GetTimeOfDay(&curH, &curM);
-        if (curH != ws.hour || std::abs(static_cast<int>(curM) - static_cast<int>(ws.minute)) > 1) {
-            iv::SetTimeOfDay(ws.hour, ws.minute);
-        }
+        const int a = static_cast<int>(curH * 60 + curM), b = static_cast<int>(ws.hour) * 60 + static_cast<int>(ws.minute);
+        int dm = std::abs(a - b);
+        dm = std::min(dm, 1440 - dm);
+        if (dm >= 1) iv::SetTimeOfDay(ws.hour, ws.minute);
 
         // Apply wanted level if different
         iv::Player pid = iv::GetPlayerId();
@@ -940,6 +943,16 @@ private:
         net.SendUnreliable(MsgType::WorldState, ws);
     }
 
+    // distance to whichever player (host or partner) is closest, so cars and peds around a partner get streamed too
+    float NearestPlayerDist(float hx, float hy, float hz, float x, float y, float z) const {
+        float best = Math::Dist3D(hx, hy, hz, x, y, z);
+        for (const auto& kv : remotePlayers_) {
+            if (!kv.second.hasState) continue;
+            best = std::min(best, Math::Dist3D(kv.second.state.posX, kv.second.state.posY, kv.second.state.posZ, x, y, z));
+        }
+        return best;
+    }
+
     void SendHostVehicleBatch(uint32_t nowMs, iv::Ped localPed, NetClient& net) {
         // Prune dead/deleted handles from Host maps
         for (auto it = hostVehHandleToNet_.begin(); it != hostVehHandleToNet_.end();) {
@@ -974,7 +987,7 @@ private:
         for (iv::Vehicle v : tmpVehs_) {
             float vx = 0, vy = 0, vz = 0;
             iv::GetCarCoordinates(v, &vx, &vy, &vz);
-            float d = Math::Dist3D(hx, hy, hz, vx, vy, vz);
+            float d = NearestPlayerDist(hx, hy, hz, vx, vy, vz);
             uint32_t existingNet = 0;
             auto it = hostVehHandleToNet_.find(v);
             if (it != hostVehHandleToNet_.end()) existingNet = it->second;
@@ -992,17 +1005,19 @@ private:
 
         std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.score < b.score; });
 
-        VehicleBatchPayload batch{};
-        batch.timestampMs    = nowMs;
-        batch.isFullSnapshot = 1;
-
         uint32_t curH = 12, curM = 0;
         iv::GetTimeOfDay(&curH, &curM);
         bool isNight = (curH >= 20 || curH < 6);
 
+        ++vehSendTick_;
+        for (size_t base = 0, chunk = 0; base < cands.size() && chunk < 3; base += MAX_VEHICLES_PER_BATCH, ++chunk) {
+        if ((vehSendTick_ & ((1u << chunk) - 1u)) != 0) continue;   // chunk 1 every 2nd tick, chunk 2 every 4th
+        VehicleBatchPayload batch{};
+        batch.timestampMs    = nowMs;
+        batch.isFullSnapshot = 1;
         uint8_t outCount = 0;
-        for (const auto& c : cands) {
-            if (outCount >= MAX_VEHICLES_PER_BATCH) break;
+        for (size_t ci = base; ci < cands.size() && outCount < MAX_VEHICLES_PER_BATCH; ++ci) {
+            const auto& c = cands[ci];
             uint32_t netId = AllocateHostVehNetId(c.veh);
             uint32_t owner = 0;
             auto oit = hostVehOwners_.find(netId);
@@ -1021,6 +1036,7 @@ private:
 
         batch.count = outCount;
         net.SendUnreliable(MsgType::VehicleBatch, batch);
+        }
     }
 
     void PackVehicleData(iv::Vehicle v, uint32_t netId, uint32_t ownerId,
@@ -1109,7 +1125,7 @@ private:
             if (skipPeds.count(p)) continue;
             float px = 0, py = 0, pz = 0;
             iv::GetCharCoordinates(p, &px, &py, &pz);
-            float d = Math::Dist3D(hx, hy, hz, px, py, pz);
+            float d = NearestPlayerDist(hx, hy, hz, px, py, pz);
             if (d > 95.0f) continue;
 
             bool combat   = iv::IsPedInCombat(p);
@@ -1152,13 +1168,15 @@ private:
 
         std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.score < b.score; });
 
+        ++pedSendTick_;
+        for (size_t base = 0, chunk = 0; base < cands.size() && chunk < 3; base += MAX_PEDS_PER_BATCH, ++chunk) {
+        if ((pedSendTick_ & ((1u << chunk) - 1u)) != 0) continue;
         PedBatchPayload batch{};
         batch.timestampMs    = nowMs;
         batch.isFullSnapshot = 1;
-
         uint8_t outCount = 0;
-        for (const auto& c : cands) {
-            if (outCount >= MAX_PEDS_PER_BATCH) break;
+        for (size_t ci = base; ci < cands.size() && outCount < MAX_PEDS_PER_BATCH; ++ci) {
+            const auto& c = cands[ci];
             SyncedPedData& dst = batch.peds[outCount++];
             std::memset(&dst, 0, sizeof(dst));
             dst.netId = AllocateHostPedNetId(c.ped);
@@ -1183,6 +1201,7 @@ private:
         }
         batch.count = outCount;
         net.SendUnreliable(MsgType::PedBatch, batch);
+        }
     }
 
     void TickHostCutsceneMonitor(iv::Ped localPed, NetClient& net) {
@@ -1938,6 +1957,8 @@ private:
     uint32_t lastWorldSendMs_      = 0;
     uint32_t lastVehSendMs_        = 0;
     uint32_t lastPedSendMs_        = 0;
+    uint32_t          vehSendTick_ = 0;
+    uint32_t          pedSendTick_ = 0;
     uint32_t lastCleanWorldMs_     = 0;
     uint32_t lastPartnerVehSendMs_ = 0;
 };

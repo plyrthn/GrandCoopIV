@@ -192,6 +192,16 @@ public:
                 DumpStructs();
             }
         }
+        // is the engine's own network layer alive at all in this single player session (read only)
+        if (!dbgNetStateDone_ && nowMs - dbgFirstTickMs_ > 5000) {
+            dbgNetStateDone_ = true;
+            GCIV_DBG("[GCDBG] engine net state: gameRunning=%d available=%d session=%d linkConnected=%d connected=%d onlinePrivs=%d gameMode=%d pending=%d sessionStarted=%d",
+                     iv::Call<bool>(0x1CF773D4u) ? 1 : 0, iv::Call<bool>(0x04E11812u) ? 1 : 0,
+                     iv::Call<bool>(0x6E2B38F3u) ? 1 : 0, iv::Call<bool>(0x14332DE0u) ? 1 : 0,
+                     iv::Call<bool>(0x43945A83u) ? 1 : 0, iv::Call<bool>(0x4B907716u) ? 1 : 0,
+                     static_cast<int>(iv::Call<int>(0x29A75D1Fu)), iv::Call<bool>(0x7563071Du) ? 1 : 0,
+                     iv::Call<bool>(0x65B83AFBu) ? 1 : 0);
+        }
         // what do the engine network id natives return for peds in single player
         if (nowMs - dbgNetProbeMs_ >= 10000 && dbgNetProbeRounds_ < 6) {
             dbgNetProbeMs_ = nowMs;
@@ -426,6 +436,7 @@ private:
     bool              dbgStructDumpDone_  = false;
     uint32_t          dbgFirstTickMs_     = 0;
     uint32_t          dbgNoteMs_          = 0;
+    bool              dbgNetStateDone_    = false;
     bool              wasConnected_       = false;
     uint32_t          dbgNetProbeMs_      = 0;
     int               dbgNetProbeRounds_  = 0;
