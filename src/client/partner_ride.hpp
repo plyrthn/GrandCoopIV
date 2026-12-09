@@ -317,7 +317,7 @@ private:
         lastExplosionCheckMs_ = nowMs;
 
         for (auto it = echoedExplosions_.begin(); it != echoedExplosions_.end(); ) {
-            if (nowMs - it->tMs > 1500) it = echoedExplosions_.erase(it);
+            if (nowMs - it->tMs > 3500) it = echoedExplosions_.erase(it);
             else ++it;
         }
 
@@ -350,6 +350,8 @@ private:
         cmd.y = ey;
         cmd.z = ez;
         net.SendReliable(MsgType::CoopCmd, cmd);
+        // one blast stays in the engine table for a few seconds, remember it so it is only sent once
+        echoedExplosions_.push_back({ ex, ey, ez, nowMs });
         GCIV_LOG("ExplosionSync: broadcast type=%d at (%.1f, %.1f, %.1f)", type, ex, ey, ez);
     }
 
