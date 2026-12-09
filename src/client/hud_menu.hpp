@@ -91,7 +91,7 @@ public:
                 ride.UnfreezePlayer();
             }
 #ifdef GCIV_DEBUG
-            if (WasKeyJustPressed(VK_INSERT)) fontPreview_ = !fontPreview_;
+            if (WasKeyJustPressed(VK_DELETE)) fontPreview_ = !fontPreview_;
 #endif
         }
 #ifdef GCIV_DEBUG
