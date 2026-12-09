@@ -729,6 +729,20 @@ public:
         EnumeratePoolHandles(pVehiclePool_, out);
     }
 
+    // raw pool object for a ped or vehicle handle (nullptr if stale), used by the debug struct dumps
+    const uint8_t* PoolObject(bool vehicle, int32_t handle, uint32_t* outSize) const {
+        fwBasePool** pp = vehicle ? pVehiclePool_ : pPedPool_;
+        if (!pp || handle <= 0) return nullptr;
+        fwBasePool* pool = *pp;
+        if (!pool || !pool->m_aStorage || !pool->m_aFlags) return nullptr;
+        int32_t idx = handle >> 8;
+        if (idx < 0 || idx >= pool->m_nCount) return nullptr;
+        uint8_t flag = pool->m_aFlags[idx];
+        if ((flag & 0x80u) != 0u || flag != static_cast<uint8_t>(handle & 0xFF)) return nullptr;
+        if (outSize) *outSize = static_cast<uint32_t>(pool->m_nEntrySize);
+        return pool->m_aStorage + static_cast<size_t>(idx) * static_cast<size_t>(pool->m_nEntrySize);
+    }
+
     // Returns true ONLY for pure ambient population peds (m_nCreatedBy == 1).
     // Protects all story/mission/script-owned peds (m_nCreatedBy == 2) from Clean World pruning.
     bool IsPedAmbient(int32_t handle) const {

@@ -86,6 +86,36 @@ public:
         return true;
     }
 
+#ifdef GCIV_DEBUG
+    // one-off raw snapshot of live engine structs (local ped, another ped, a vehicle, network time) for layout work
+    void DumpStructs() {
+        std::string path = std::string(hostApi_.pluginsDir) + "GrandCoopIV_structs.bin";
+        FILE* f = std::fopen(path.c_str(), "wb");
+        if (!f) return;
+        auto rec = [&](const char* tag, const uint8_t* p, uint32_t size) {
+            if (!p || size == 0 || size > 0x2000) return;
+            uint32_t va = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p));
+            std::fwrite(tag, 1, 4, f);
+            std::fwrite(&va, 4, 1, f);
+            std::fwrite(&size, 4, 1, f);
+            std::fwrite(p, 1, size, f);
+            GCIV_LOG("[GCDBG] struct dump %.4s va=0x%08X size=0x%X", tag, va, size);
+        };
+        uint32_t sz = 0;
+        iv::Ped me = iv::GetLocalPlayerPed();
+        rec("PED0", IVHooks::Instance().PoolObject(false, me, &sz), sz);
+        std::vector<int32_t> peds, vehs;
+        IVHooks::Instance().GetRawPedHandles(peds);
+        for (int32_t h : peds) {
+            if (h != me && IVHooks::Instance().IsPedAmbient(h)) { rec("PED1", IVHooks::Instance().PoolObject(false, h, &sz), sz); break; }
+        }
+        IVHooks::Instance().GetRawVehicleHandles(vehs);
+        if (!vehs.empty()) rec("VEH0", IVHooks::Instance().PoolObject(true, vehs[0], &sz), sz);
+        if (hostApi_.exeBase == 0x8B0000) rec("NTIM", reinterpret_cast<const uint8_t*>(0x01E31FA8), 0x80);
+        std::fclose(f);
+    }
+#endif
+
     void OnTick() {
         if (!initialized_ || shuttingDown_.load()) return;
         if (inTick_.exchange(true)) return;
@@ -131,6 +161,13 @@ public:
         wasConnected_ = isConn;
 
 #ifdef GCIV_DEBUG
+        if (!dbgStructDumpDone_) {
+            if (dbgFirstTickMs_ == 0) dbgFirstTickMs_ = nowMs;
+            if (nowMs - dbgFirstTickMs_ > 15000) {
+                dbgStructDumpDone_ = true;
+                DumpStructs();
+            }
+        }
         // what do the engine network id natives return for peds in single player
         if (nowMs - dbgNetProbeMs_ >= 10000 && dbgNetProbeRounds_ < 6) {
             dbgNetProbeMs_ = nowMs;
@@ -361,6 +398,8 @@ private:
     bool              initialized_        = false;
     std::atomic<bool> shuttingDown_{ false };
     std::atomic<bool> inTick_{ false };
+    bool              dbgStructDumpDone_  = false;
+    uint32_t          dbgFirstTickMs_     = 0;
     bool              wasConnected_       = false;
     uint32_t          dbgNetProbeMs_      = 0;
     int               dbgNetProbeRounds_  = 0;
