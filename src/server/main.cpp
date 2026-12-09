@@ -426,7 +426,7 @@ ServerConfig loadOrCreateConfig(const std::string& path) {
 gciv::CharProfilePayload makeDefaultProfile() {
     gciv::CharProfilePayload p{};
     p.playerId = 0;
-    p.enabled = 0;
+    p.enabled = 1; // partners default to the MP character, the host stays Niko (enforced client side)
     p.gender = 0;
     for (int i = 0; i < 3; ++i) {
         p.propDraw[i] = -1;

@@ -804,12 +804,20 @@ private:
                 iv::GetCharHeading(rp.ped, &ch);
                 float d = Math::Dist3D(cx, cy, cz, tx, ty, tz);
 
+                // right next to us the physics push fights the pose we set every tick and the ped spins,
+                // so drop collision with it while we are close and keep placing it exactly
+                const bool nearLocal = Math::Dist3D(lx, ly, lz, cx, cy, cz) < 2.2f;
+                if (nearLocal != rp.collOff) {
+                    rp.collOff = nearLocal;
+                    iv::SetCharCollision(rp.ped, !nearLocal);
+                }
+
                 if (d > 10.0f) {
                     iv::SetCharCoordinatesNoOffset(rp.ped, tx, ty, tz);
                     iv::SetCharHeading(rp.ped, th);
                 } else {
                     float alpha = 1.0f - std::exp(-14.0f * dt);
-                    if (d > 0.03f) {
+                    if (d > 0.03f || rp.collOff) {
                         iv::SetCharCoordinatesNoOffset(rp.ped,
                                                        Math::Lerp(cx, tx, alpha),
                                                        Math::Lerp(cy, ty, alpha),
