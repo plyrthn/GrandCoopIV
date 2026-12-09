@@ -701,8 +701,12 @@ inline bool IsBlipShortRange(Blip blip) {
 }
 
 // --- HUD, Drawing, Text, Camera & Viewport ---
+// rect colours come out brighter than their RGB on this stack (IV orange shows as yellow), so pre-darken them
+inline uint32_t RectChannel(uint32_t c) {
+    return static_cast<uint32_t>(255.0 * std::pow(static_cast<double>(c) / 255.0, 2.2) + 0.5);
+}
 inline void DrawRect(float cx, float cy, float w, float h, uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
-    Call<void>(0x3B2526E3u, cx, cy, w, h, r, g, b, a);
+    Call<void>(0x3B2526E3u, cx, cy, w, h, RectChannel(r), RectChannel(g), RectChannel(b), a);
 }
 inline void SetTextScale(float sx, float sy) {
     Call<void>(0x02C069E5u, sx, sy);

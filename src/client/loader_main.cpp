@@ -1234,18 +1234,18 @@ private:
 
         // Outer frame + header
         float totalH = headerH + count * rowH + footerH + noticeH;
-        DrawRectTL(panelX, panelY, panelW, totalH, 10, 14, 22, 224);
-        DrawRectTL(panelX, panelY, panelW, 0.004f, 250, 204, 21, 245);
-        DrawRectTL(panelX, panelY + 0.004f, panelW, headerH - 0.004f, 18, 24, 38, 238);
+        const auto& th = IVHooks::Instance().GetEpisodeTheme();
+        DrawRectTL(panelX, panelY, panelW, totalH, 0, 0, 0, 180);
+        DrawRectTL(panelX, panelY, panelW, 0.003f, th.accent[0], th.accent[1], th.accent[2], 255);
 
         std::string statusLine = ComputeLiveStatusLine();
-        uint8_t sr = 180, sg = 195, sb = 215;
-        if (isLive && !busy) {
-            sr = 74; sg = 222; sb = 128;
-        } else if (busy) {
-            sr = 250; sg = 204; sb = 21;
+        uint8_t sr = th.text[0], sg = th.text[1], sb = th.text[2];
+        if (busy) {
+            sr = th.accent[0]; sg = th.accent[1]; sb = th.accent[2];
+        } else if (isLive) {
+            sr = th.select[0]; sg = th.select[1]; sb = th.select[2];
         }
-        DrawTextLeft(panelX + 0.012f, panelY + 0.010f, 0.27f, 0.41f, 250, 204, 21, 255, "GRAND COOP IV - CONNECT");
+        DrawTextLeft(panelX + 0.012f, panelY + 0.010f, 0.27f, 0.41f, th.title[0], th.title[1], th.title[2], 255, "GRAND COOP IV - CONNECT");
         DrawTextLeft(panelX + 0.012f, panelY + 0.036f, 0.17f, 0.26f, sr, sg, sb, 240, statusLine.c_str());
 
         // Rows
@@ -1253,29 +1253,18 @@ private:
         for (int i = 0; i < count; ++i) {
             bool sel = (i == selectedIdx_);
             if (sel) {
-                DrawRectTL(panelX + 0.003f, ry + 0.002f, panelW - 0.006f, rowH - 0.004f, 38, 92, 168, 225);
-                DrawRectTL(panelX + 0.003f, ry + 0.002f, 0.004f, rowH - 0.004f, 250, 204, 21, 255);
-            } else if ((i & 1) == 1) {
-                DrawRectTL(panelX, ry, panelW, rowH, 16, 21, 32, 110);
+                DrawRectTL(panelX + 0.003f, ry + 0.002f, panelW - 0.006f, rowH - 0.004f, th.back[0], th.back[1], th.back[2], 200);
             }
 
-            uint8_t lr = 238, lg = 242, lb = 248;
-            if (rows[i].disabled) {
-                if (sel) { lr = 198; lg = 208; lb = 224; }
-                else     { lr = 128; lg = 136; lb = 148; }
-            } else if (rows[i].accent) {
-                lr = 250; lg = 204; lb = 21;
-            }
+            // selected row text takes the select colour, like the game's own menus
+            const uint8_t* rc = sel ? th.select : th.text;
+            uint8_t lr = rc[0], lg = rc[1], lb = rc[2];
+            if (rows[i].disabled) { lr = lg = lb = sel ? 170 : 100; }
+            else if (rows[i].accent && !sel) { lr = th.accent[0]; lg = th.accent[1]; lb = th.accent[2]; }
 
             DrawTextLeft(panelX + 0.014f, ry + 0.006f, 0.21f, 0.32f, lr, lg, lb, 255, rows[i].label.c_str());
             if (!rows[i].value.empty()) {
-                uint8_t vr = sel ? 255 : 160;
-                uint8_t vg = sel ? 235 : 210;
-                uint8_t vb = sel ? 140 : 250;
-                if (rows[i].disabled) {
-                    if (sel) { vr = 198; vg = 208; vb = 224; }
-                    else     { vr = 128; vg = 136; vb = 148; }
-                }
+                uint8_t vr = lr, vg = lg, vb = lb;
                 DrawTextRight(panelX + panelW - 0.012f, ry + 0.006f, 0.20f, 0.31f, vr, vg, vb, 255, rows[i].value.c_str());
             }
             ry += rowH;
@@ -1285,13 +1274,13 @@ private:
         const char* hint = (editingField_ >= 0)
             ? "Type value | ENTER: Save | ESC: Cancel"
             : "UP/DOWN: Select | ENTER: Edit/Run | F9: Close";
-        DrawRectTL(panelX, ry, panelW, footerH, 14, 18, 28, 240);
-        DrawTextLeft(panelX + 0.012f, ry + 0.005f, 0.16f, 0.24f, 155, 170, 192, 230, hint);
+        DrawRectTL(panelX, ry, panelW, footerH, 0, 0, 0, 255);
+        DrawTextLeft(panelX + 0.012f, ry + 0.005f, 0.16f, 0.24f, th.text[0], th.text[1], th.text[2], 230, hint);
         ry += footerH;
 
         // Security trust notice
-        DrawRectTL(panelX, ry, panelW, noticeH, 12, 16, 24, 245);
-        DrawTextLeft(panelX + 0.012f, ry + 0.004f, 0.15f, 0.22f, 215, 185, 110, 220,
+        DrawRectTL(panelX, ry, panelW, noticeH, 0, 0, 0, 255);
+        DrawTextLeft(panelX + 0.012f, ry + 0.004f, 0.15f, 0.22f, th.text[0], th.text[1], th.text[2], 220,
                      "Trusted servers only - server streams client updates");
 
         // Handle actions
