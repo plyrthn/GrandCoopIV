@@ -53,6 +53,10 @@ public:
             cfg_.username = ClientConfig::SanitizeUsername(hostApi_.username);
         }
 
+        if (hostApi_.structSize >= offsetof(gciv::LoaderHostApi, pushToastFn) + sizeof(hostApi_.pushToastFn) &&
+            hostApi_.pushToastFn) {
+            hud_.SetToastForward([this](const std::string& msg) { hostApi_.pushToastFn(msg.c_str()); });
+        }
         auto toastCb = [this](const std::string& msg) {
             hud_.PushToast(msg);
         };

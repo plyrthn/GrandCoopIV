@@ -10,6 +10,7 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <csetjmp>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -739,8 +740,52 @@ private:
         }
     }
 
+    // Access violations on the game thread while inside the per-frame tick are survivable: abandon the rest of
+    // that frame and return to the trampoline. Gives up (real crash) if it keeps faulting.
+    bool TryRecoverFrame(EXCEPTION_POINTERS* ep) {
+        if (!inGuardedCall_ || GetCurrentThreadId() != recoverTid_ || !ep || !ep->ContextRecord) return false;
+        if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return false;
+
+        DWORD now = GetTickCount();
+        if (now - recoverWindowStart_ > 3000) { recoverWindowStart_ = now; recoverInWindow_ = 0; }
+        if (++recoverInWindow_ > 5) {
+            GCIV_LOG("Frame recovery: %d faults in 3s, giving up", recoverInWindow_);
+            return false;
+        }
+        ++recoverTotal_;
+        if (recoverTotal_ <= 50) {
+            GCIV_LOG("CRASH recovered #%u: AV at 0x%08X (exe+0x%X) %s addr=0x%08X, phase='%s' lastNative=0x%08X, frame skipped",
+                     recoverTotal_, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(ep->ExceptionRecord->ExceptionAddress)),
+                     static_cast<uint32_t>(reinterpret_cast<uintptr_t>(ep->ExceptionRecord->ExceptionAddress) - exeBase_),
+                     ep->ExceptionRecord->ExceptionInformation[0] ? "writing" : "reading",
+                     static_cast<uint32_t>(ep->ExceptionRecord->ExceptionInformation[1]), GetTickPhase(), lastNativeHash_);
+        }
+        ep->ContextRecord->Eip = reinterpret_cast<DWORD>(&RecoverLanding);
+        return true;
+    }
+
+    static void __cdecl RecoverLanding() {
+        longjmp(Instance().recoverBuf_, 1);
+    }
+
+    // Runs fn with a recovery point so TryRecoverFrame can unwind to here.
+    void RunGuarded(void (*fn)()) {
+        recoverTid_ = GetCurrentThreadId();
+        DWORD seh;
+        asm volatile("movl %%fs:0, %0" : "=r"(seh));
+        if (setjmp(recoverBuf_) == 0) {
+            inGuardedCall_ = true;
+            fn();
+        } else {
+            // the abandoned frames' SEH registrations are gone, put the chain head back
+            asm volatile("movl %0, %%fs:0" :: "r"(seh));
+        }
+        inGuardedCall_ = false;
+    }
+
     static LONG WINAPI CrashFilterProc(EXCEPTION_POINTERS* ep) {
         auto& self = Instance();
+        if (self.TryRecoverFrame(ep)) return EXCEPTION_CONTINUE_EXECUTION;
         if (ep && ep->ExceptionRecord) {
             uintptr_t addr = reinterpret_cast<uintptr_t>(ep->ExceptionRecord->ExceptionAddress);
             GCIV_LOG("CRASH: code=0x%08X addr=0x%08X (exeBase=0x%08X asiBase=0x%08X payloadBase=0x%08X) phase='%s' lastNative=0x%08X",
@@ -772,10 +817,10 @@ private:
     static void __cdecl GameProcessTrampoline() {
         auto& self = Instance();
         if (self.origGameProcess_) {
-            self.origGameProcess_();
+            self.RunGuarded(self.origGameProcess_);
         }
         if (self.tickCb_) {
-            self.tickCb_();
+            self.RunGuarded(self.tickCb_);
         }
     }
 
@@ -786,6 +831,12 @@ private:
     bool            hookInstalled_          = false;
     uintptr_t       payloadBase_            = 0;
     LPTOP_LEVEL_EXCEPTION_FILTER prevCrashFilter_ = nullptr;
+    jmp_buf         recoverBuf_;
+    volatile bool   inGuardedCall_          = false;
+    DWORD           recoverTid_             = 0;
+    DWORD           recoverWindowStart_     = 0;
+    int             recoverInWindow_        = 0;
+    unsigned        recoverTotal_           = 0;
     std::vector<GetNativeAddrFn> nativeFnCandidates_;
 #else
     void (*setLastNativeHashFn_)(uint32_t hash) = nullptr;

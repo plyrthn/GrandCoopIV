@@ -31,7 +31,11 @@ public:
     void SetOpenConnectMenuCallback(OpenConnectMenuFn fn) { openConnectMenuFn_ = std::move(fn); }
     bool IsMenuOpen() const { return activeMenu_ != ActiveMenu::None; }
 
+    // when set, toasts go to the loader's stack so there is only one on screen
+    void SetToastForward(std::function<void(const std::string&)> fn) { toastForward_ = std::move(fn); }
+
     void PushToast(const std::string& text) {
+        if (toastForward_) { toastForward_(text); return; }
         uint32_t now = GetTickCount();
         // Avoid identical duplicate spam within 1.5s
         if (!toasts_.empty() && toasts_.back().text == text &&
@@ -768,6 +772,7 @@ private:
     int                   selectedProp_   = 0;
 
     std::deque<ToastItem> toasts_;
+    std::function<void(const std::string&)> toastForward_;
     OpenConnectMenuFn     openConnectMenuFn_;
 };
 

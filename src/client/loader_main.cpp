@@ -175,6 +175,10 @@ private:
         IVHooks::Instance().SetTickPhase(phase);
     }
 
+    static void HostPushToastCallback(const char* text) {
+        if (text) Instance().PushToast(text);
+    }
+
     void QueueHotReloadFromPayload(uint64_t expectedHash, const char* reason) {
         pendingReloadRequested_ = true;
         pendingReloadHash_      = expectedHash;
@@ -845,6 +849,7 @@ private:
         api.openLoaderConnectMenuFn = &LoaderApp::HostOpenConnectMenuCallback;
         api.setLastNativeHashFn     = &LoaderApp::HostSetLastNativeHashCallback;
         api.setTickPhaseFn          = &LoaderApp::HostSetTickPhaseCallback;
+        api.pushToastFn             = &LoaderApp::HostPushToastCallback;
 
         IVHooks::Instance().SetPayloadBase(reinterpret_cast<uintptr_t>(hNew));
         if (!fnInit(&api)) {

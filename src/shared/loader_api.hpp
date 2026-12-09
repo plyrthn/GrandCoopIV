@@ -37,6 +37,7 @@ struct LoaderHostApi {
     void (*openLoaderConnectMenuFn)();
     void (*setLastNativeHashFn)(uint32_t hash);
     void (*setTickPhaseFn)(const char* phase);
+    void (*pushToastFn)(const char* text); // loader owns the one toast stack
 };
 
 // Exported C entry points implemented by GrandCoopIV.Client.dll
