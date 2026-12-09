@@ -857,5 +857,50 @@ inline bool WorldToScreen(float wx, float wy, float wz, float& outSx, float& out
     return true;
 }
 
+// --- Explosions ---
+// Hashes from reference/natives/NativesNew.dat: ADD_EXPLOSION=853171770,
+// IS_EXPLOSION_IN_SPHERE=1202158894. Handler disassembly in the 1.2.0.59 exe
+// confirms 8 script args for ADD_EXPLOSION and 5 for IS_EXPLOSION_IN_SPHERE.
+inline void AddExplosion(float x, float y, float z, int32_t type, float scale,
+                         bool camShake, bool audible, bool visual) {
+    Call<void>(0x32DA5E3Au, x, y, z, type, scale, camShake, audible, visual);
+}
+// type = -1 matches any explosion (verified: the impl compares the stored type
+// and also accepts 0xFFFFFFFF as a wildcard).
+inline bool IsExplosionInSphere(int32_t type, float x, float y, float z, float radius) {
+    return Call<bool>(0x47A77D2Eu, type, x, y, z, radius);
+}
+
+// The game keeps a fixed table of 16 live explosion registrations (exe RVA
+// 0xEF8380, verified by disassembling the IS_EXPLOSION_IN_SPHERE impl). Each
+// entry: type at +0x40, position at +0x50. Returns the nearest one within
+// radius, or false if none.
+inline bool FindNearestExplosion(float px, float py, float pz, float radius,
+                                 float* ox, float* oy, float* oz, int32_t* outType) {
+    uintptr_t base = IVHooks::Instance().GetExeBase();
+    if (!base) return false;
+    void* const* slots = reinterpret_cast<void* const*>(base + 0xEF8380);
+    float bestSq = radius * radius;
+    bool found = false;
+    for (int i = 0; i < 16; ++i) {
+        void* e = slots[i];
+        if (!e) continue;
+        auto* info = reinterpret_cast<uint8_t*>(e);
+        float dx = *reinterpret_cast<float*>(info + 0x50) - px;
+        float dy = *reinterpret_cast<float*>(info + 0x54) - py;
+        float dz = *reinterpret_cast<float*>(info + 0x58) - pz;
+        float sq = dx * dx + dy * dy + dz * dz;
+        if (sq < bestSq) {
+            bestSq = sq;
+            found = true;
+            *ox = *reinterpret_cast<float*>(info + 0x50);
+            *oy = *reinterpret_cast<float*>(info + 0x54);
+            *oz = *reinterpret_cast<float*>(info + 0x58);
+            *outType = *reinterpret_cast<int32_t*>(info + 0x40);
+        }
+    }
+    return found;
+}
+
 } // namespace iv
 } // namespace gciv

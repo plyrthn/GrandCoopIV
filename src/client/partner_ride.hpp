@@ -264,6 +264,12 @@ public:
                 if (msg[0] != '\0') Notify(msg);
                 break;
             }
+            case CoopCmdKind::Explosion: {
+                // Spawn it locally and remember it so our own detector does not echo it back
+                echoedExplosions_.push_back({ cmd.x, cmd.y, cmd.z, nowMs });
+                iv::AddExplosion(cmd.x, cmd.y, cmd.z, static_cast<int32_t>(cmd.flag), 1.0f, false, true, true);
+                break;
+            }
             default:
                 break;
         }
@@ -272,6 +278,8 @@ public:
     // Per-tick processing for async Wingman spawn (Host), Wingman seating (Partner), and full-car help toast
     void Tick(uint32_t nowMs, NetClient& net, WorldSync& world) {
         if (!net.IsConnected()) return;
+
+        TickExplosionSync(nowMs, net);
 
         if (net.IsHost()) {
             TickHostWingmanSpawns(nowMs, net, world);
@@ -294,6 +302,56 @@ private:
         float    x = 0, y = 0, z = 0;
         uint32_t startMs = 0;
     };
+
+    struct ExplosionEcho {
+        float    x, y, z;
+        uint32_t tMs;
+    };
+
+    // Explosion sync: detect explosions near the local player and rebroadcast them.
+    // Poll throttled to 100 ms, at most 4 sends per second, and explosions created
+    // from a received event are ignored for 1500 ms within 8 m so the two clients
+    // do not ping-pong each other's explosions.
+    void TickExplosionSync(uint32_t nowMs, NetClient& net) {
+        if (nowMs - lastExplosionCheckMs_ < 100) return;
+        lastExplosionCheckMs_ = nowMs;
+
+        for (auto it = echoedExplosions_.begin(); it != echoedExplosions_.end(); ) {
+            if (nowMs - it->tMs > 1500) it = echoedExplosions_.erase(it);
+            else ++it;
+        }
+
+        iv::Ped me = iv::GetLocalPlayerPed();
+        if (!iv::DoesCharExist(me)) return;
+        float px = 0, py = 0, pz = 0;
+        iv::GetCharCoordinates(me, &px, &py, &pz);
+
+        // Any live explosion near us? (-1 = any type)
+        if (!iv::IsExplosionInSphere(-1, px, py, pz, 30.0f)) return;
+
+        // Best known position and type of the nearest one; fall back to our own
+        float ex = px, ey = py, ez = pz;
+        int32_t type = 0;
+        iv::FindNearestExplosion(px, py, pz, 30.0f, &ex, &ey, &ez, &type);
+
+        for (const auto& e : echoedExplosions_) {
+            if (Math::Dist3D(ex, ey, ez, e.x, e.y, e.z) < 8.0f) return;
+        }
+
+        while (!explosionSendMs_.empty() && nowMs - explosionSendMs_.front() > 1000)
+            explosionSendMs_.erase(explosionSendMs_.begin());
+        if (explosionSendMs_.size() >= 4) return;
+        explosionSendMs_.push_back(nowMs);
+
+        CoopCmdPayload cmd{};
+        cmd.kind = static_cast<uint8_t>(CoopCmdKind::Explosion);
+        cmd.flag = static_cast<uint8_t>(type);
+        cmd.x = ex;
+        cmd.y = ey;
+        cmd.z = ez;
+        net.SendReliable(MsgType::CoopCmd, cmd);
+        GCIV_LOG("ExplosionSync: broadcast type=%d at (%.1f, %.1f, %.1f)", type, ex, ey, ez);
+    }
 
     int FindFreePassengerSeat(iv::Vehicle veh) const {
         if (!iv::DoesVehicleExist(veh)) return -1;
@@ -465,6 +523,9 @@ private:
     std::vector<PendingWingmanSpawn> pendingWingmanSpawns_;
     PendingWingmanSeat               pendingSeat_{};
     uint32_t                         lastFullVehHintMs_ = 0;
+    uint32_t                         lastExplosionCheckMs_ = 0;
+    std::vector<ExplosionEcho>       echoedExplosions_;
+    std::vector<uint32_t>            explosionSendMs_;
 };
 
 } // namespace gciv

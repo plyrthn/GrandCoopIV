@@ -1671,6 +1671,13 @@ private:
                 }
                 break;
             }
+            case gciv::CoopCmdKind::Explosion: {
+                for (auto& kv : clients_) {
+                    if (kv.first == client.id) continue;
+                    sendReliable(kv.second, gciv::MsgType::CoopCmd, client.id, &cmd, sizeof(cmd));
+                }
+                break;
+            }
             default:
                 break;
         }
