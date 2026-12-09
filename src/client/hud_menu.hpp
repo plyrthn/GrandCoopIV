@@ -612,21 +612,23 @@ private:
         const float pillX = 0.5f - pillW * 0.5f;
         const float pillY = 0.012f;
 
-        DrawRectTL(pillX, pillY, pillW, pillH, 10, 14, 22, 198);
+        uint8_t ar = 255, ag = 255, ab = 255;
+        IVHooks::Instance().GetEpisodeAccent(ar, ag, ab);
+        DrawRectTL(pillX, pillY, pillW, pillH, 0, 0, 0, 150);
         if (isHost) {
-            DrawRectTL(pillX, pillY, pillW, 0.003f, 250, 204, 21, 240);
+            DrawRectTL(pillX, pillY, pillW, 0.003f, ar, ag, ab, 255);
             unsigned playerCount = static_cast<unsigned>(world.GetRemotePlayers().size() + 1);
             char line[128] = {};
             std::snprintf(line, sizeof(line), "HOST  |  %u %s  |  %ums  |  [F7] Menu",
                           playerCount,
                           playerCount == 1 ? "Player" : "Players",
                           static_cast<unsigned>(net.GetPingMs()));
-            DrawTextCentre(0.5f, pillY + 0.007f, 0.19f, 0.29f, 250, 225, 130, 255, line);
+            DrawTextCentre(0.5f, pillY + 0.007f, 0.19f, 0.29f, 255, 255, 255, 255, line);
             return;
         }
 
         // Partner pill: Host HP/Armor mini-bars + Mission Hint + [F8] Ride
-        DrawRectTL(pillX, pillY, pillW, 0.003f, 56, 189, 248, 240);
+        DrawRectTL(pillX, pillY, pillW, 0.003f, ar, ag, ab, 255);
 
         const RemotePlayer* host = world.GetHostRemotePlayer();
         int hpPct = 100, armPct = 0;
@@ -648,7 +650,7 @@ private:
             hint = hbuf;
         }
 
-        DrawTextLeft(pillX + 0.010f, pillY + 0.007f, 0.18f, 0.27f, 125, 211, 252, 255, hostName.c_str());
+        DrawTextLeft(pillX + 0.010f, pillY + 0.007f, 0.18f, 0.27f, 255, 255, 255, 255, hostName.c_str());
 
         // Host HP bar (green) & Armor bar (cyan)
         float barX = pillX + 0.082f;
@@ -679,6 +681,8 @@ private:
         if (toasts_.empty()) return;
 
         float ty = 0.060f;
+        uint8_t ar = 255, ag = 255, ab = 255;
+        IVHooks::Instance().GetEpisodeAccent(ar, ag, ab);
         for (const auto& t : toasts_) {
             uint32_t age = (nowMs >= t.createdMs) ? (nowMs - t.createdMs) : 0;
             uint8_t alpha = 230;
@@ -686,12 +690,13 @@ private:
                 float rem = static_cast<float>(t.durationMs - age) / 600.0f;
                 alpha = static_cast<uint8_t>(Math::Clamp(rem, 0.0f, 1.0f) * 230.0f);
             }
-            float w = Math::Clamp(0.026f + static_cast<float>(t.text.size()) * 0.0056f, 0.18f, 0.48f);
+            // plain translucent black box and white text, like the game's own help text
+            float w = Math::Clamp(0.020f + static_cast<float>(t.text.size()) * 0.0062f, 0.16f, 0.48f);
             float x = 0.98f - w;
-            DrawRectTL(x, ty, w, 0.028f, 12, 16, 26, alpha);
-            DrawRectTL(x, ty, 0.004f, 0.028f, 250, 204, 21, alpha);
-            DrawTextLeft(x + 0.010f, ty + 0.005f, 0.18f, 0.27f, 242, 246, 252, alpha, t.text.c_str());
-            ty += 0.032f;
+            DrawRectTL(x, ty, w, 0.034f, 0, 0, 0, static_cast<uint8_t>(alpha * 0.6f));
+            DrawRectTL(x, ty + 0.031f, w, 0.003f, ar, ag, ab, alpha);
+            DrawTextLeft(x + 0.008f, ty + 0.0055f, 0.20f, 0.30f, 255, 255, 255, alpha, t.text.c_str());
+            ty += 0.038f;
         }
     }
 

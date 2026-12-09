@@ -130,6 +130,25 @@ public:
         }
         wasConnected_ = isConn;
 
+        // what do the engine network id natives return for peds in single player
+        if (nowMs - dbgNetProbeMs_ >= 10000 && dbgNetProbeRounds_ < 6) {
+            dbgNetProbeMs_ = nowMs;
+            ++dbgNetProbeRounds_;
+            std::vector<int32_t> peds;
+            IVHooks::Instance().GetRawPedHandles(peds);
+            int shown = 0;
+            for (int32_t h : peds) {
+                if (shown >= 6) break;
+                IVHooks::Instance().SetTickPhase("probe.netid");
+                uint32_t id = 0xFFFFFFFFu;
+                iv::GetNetworkIdFromPed(h, &id);
+                bool tracked = id != 0xFFFFFFFFu && iv::IsDamageTrackerActiveOnNetworkId(id);
+                GCIV_LOG("[GCDBG] netid probe: ped=%d netId=%u damageTracker=%d", h, id, tracked ? 1 : 0);
+                ++shown;
+            }
+            GCIV_LOG("[GCDBG] netid probe round %d done, peds=%zu", dbgNetProbeRounds_, peds.size());
+        }
+
         // Tick subsystems
         IVHooks::Instance().SetTickPhase("studio.Tick");
         studio_.Tick(nowMs, isConn, net_.IsHost());
@@ -341,6 +360,8 @@ private:
     std::atomic<bool> shuttingDown_{ false };
     std::atomic<bool> inTick_{ false };
     bool              wasConnected_       = false;
+    uint32_t          dbgNetProbeMs_      = 0;
+    int               dbgNetProbeRounds_  = 0;
     bool              hotReloadTriggered_ = false;
     uint32_t          lastTickMs_         = 0;
 

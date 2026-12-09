@@ -78,6 +78,12 @@ inline bool IsPlayerPlaying(Player player) {
 inline bool IsPlayerDead(Player player) {
     return Call<bool>(0x12AE0E27u, player);
 }
+inline void GetNetworkIdFromPed(Ped ped, uint32_t* outId) {
+    Call<void>(0x7BEE5003u, ped, outId);
+}
+inline bool IsDamageTrackerActiveOnNetworkId(uint32_t id) {
+    return Call<bool>(0x5A2F2DD1u, id);
+}
 inline void SetPlayerControl(Player player, bool enable) {
     Call<void>(0x1A6203EAu, player, enable);
 }

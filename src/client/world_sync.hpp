@@ -798,7 +798,10 @@ private:
         float h = 0.022f;
         uint8_t alpha = (dist > 55.0f) ? static_cast<uint8_t>(Math::Clamp((80.0f - dist) / 25.0f, 0.2f, 1.0f) * 210.0f) : 210;
 
-        iv::DrawRect(sx, sy, w, h, 12, 14, 20, static_cast<uint32_t>(alpha * 0.78f));
+        iv::DrawRect(sx, sy, w, h, 0, 0, 0, static_cast<uint32_t>(alpha * 0.6f));
+        uint8_t ar = 140, ag = 140, ab = 140;
+        if (isHost) IVHooks::Instance().GetEpisodeAccent(ar, ag, ab);
+        iv::DrawRect(sx, sy + h * 0.5f - 0.0015f, w, 0.003f, ar, ag, ab, alpha);
         iv::SetTextFont(0);
         iv::SetTextScale(0.18f, 0.28f);
         iv::SetTextProportional(true);
@@ -806,11 +809,7 @@ private:
         iv::SetTextRightJustify(false);
         iv::SetTextWrap(0.0f, 1.0f);
         iv::SetTextDropshadow(true, 0, 0, 0, alpha);
-        if (isHost) {
-            iv::SetTextColour(250, 204, 21, alpha);
-        } else {
-            iv::SetTextColour(125, 211, 252, alpha);
-        }
+        iv::SetTextColour(255, 255, 255, alpha);
         iv::DisplayTextWithLiteralString(sx, sy - 0.009f, "STRING", label.c_str());
         iv::SetTextCentre(false);
     }

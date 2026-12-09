@@ -312,10 +312,14 @@ struct TelemetryLogPayload {
 static constexpr uint16_t LOADER_ABI_VERSION  = 1;
 static constexpr uint16_t PAYLOAD_CHUNK_BYTES = 1200;
 
+// which hosted file a manifest/chunk message is about (0 on old builds, which only know the payload DLL)
+static constexpr uint16_t FILE_PAYLOAD_DLL = 0;
+static constexpr uint16_t FILE_LOADER_ASI  = 1;
+
 struct ClientManifestReqPayload {
     uint64_t cachedHash;
     uint16_t loaderAbiVersion;
-    uint16_t reserved;
+    uint16_t fileId;
 };
 
 struct ClientManifestRespPayload {
@@ -323,8 +327,8 @@ struct ClientManifestRespPayload {
     uint32_t totalBytes;
     uint32_t totalChunks;
     uint16_t chunkSize;
-    uint8_t  hasPayload;     // 1 = server hosts GrandCoopIV.Client.dll, 0 = none available
-    uint8_t  reserved;
+    uint8_t  hasPayload;     // 1 = server hosts the requested file, 0 = none available
+    uint8_t  fileId;         // echoes the requested file; an old server leaves it 0
     char     serverName[48];
 };
 
@@ -332,14 +336,14 @@ struct ClientChunkReqPayload {
     uint64_t payloadHash;
     uint32_t startChunk;
     uint16_t count;          // burst size (1..16)
-    uint16_t reserved;
+    uint16_t fileId;
 };
 
 struct ClientChunkDataPayload {
     uint64_t payloadHash;
     uint32_t chunkIndex;
     uint16_t dataLen;
-    uint16_t reserved;
+    uint16_t fileId;
     uint8_t  data[PAYLOAD_CHUNK_BYTES];
 };
 

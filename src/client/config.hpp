@@ -22,6 +22,7 @@ struct ClientConfig {
     bool        partnerHud     = true;
     bool        autoFollowHost = true;
     bool        debugTelemetry = false;
+    bool        autoUpdateLoader = true;
 
     std::string GetIniPath() const {
         return Logger::Instance().GetAsiDir() + "GrandCoopIV.ini";
@@ -99,6 +100,8 @@ struct ClientConfig {
                 autoFollowHost = ParseBool(val, autoFollowHost);
             } else if (key == "DebugTelemetry") {
                 debugTelemetry = ParseBool(val, debugTelemetry);
+            } else if (key == "AutoUpdateLoader") {
+                autoUpdateLoader = ParseBool(val, autoUpdateLoader);
             }
         }
         std::fclose(fp);
@@ -124,7 +127,8 @@ struct ClientConfig {
                      "CutsceneSync=%s\n"
                      "PartnerHud=%s\n"
                      "AutoFollowHost=%s\n"
-                     "DebugTelemetry=%s\n",
+                     "DebugTelemetry=%s\n"
+                     "AutoUpdateLoader=%s\n",
                      serverIp.c_str(),
                      static_cast<unsigned>(serverPort),
                      username.c_str(),
@@ -133,7 +137,8 @@ struct ClientConfig {
                      cutsceneSync ? "true" : "false",
                      partnerHud ? "true" : "false",
                      autoFollowHost ? "true" : "false",
-                     debugTelemetry ? "true" : "false");
+                     debugTelemetry ? "true" : "false",
+                     autoUpdateLoader ? "true" : "false");
         std::fclose(fp);
     }
 };

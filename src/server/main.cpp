@@ -693,6 +693,50 @@ private:
     uint32_t payloadTotalChunks_ = 0;
     uint64_t lastPayloadCheckMs_ = 0;
 
+    // loader ASI hosted next to the payload so clients can replace their own copy (no live push, applies on next launch)
+    struct HostedFile {
+        std::string path;
+        FileStatInfo st{};
+        std::vector<uint8_t> bytes;
+        uint64_t hash = 0;
+        uint32_t chunks = 0;
+        bool has = false;
+    };
+    HostedFile asi_;
+
+    void refreshAsi() {
+        std::vector<std::string> candidates;
+        if (!exeDir_.empty()) candidates.push_back(exeDir_ + "/GrandCoopIV.asi");
+        candidates.push_back("GrandCoopIV.asi");
+        candidates.push_back("client/GrandCoopIV.asi");
+        for (const auto& path : candidates) {
+            FileStatInfo st = statFile(path);
+            if (!st.exists || st.size <= 1024) continue;
+            if (asi_.has && path == asi_.path && st.size == asi_.st.size &&
+                st.mtimeSec == asi_.st.mtimeSec && st.mtimeNsec == asi_.st.mtimeNsec) {
+                return;
+            }
+            std::vector<uint8_t> bytes;
+            if (!readPayloadFileBytes(path, bytes)) return;
+            uint64_t hash = gciv::ComputeFnv1a64(bytes.data(), bytes.size());
+            bool changed = !asi_.has || hash != asi_.hash;
+            asi_.path = path;
+            asi_.st = st;
+            if (changed) {
+                asi_.chunks = static_cast<uint32_t>(
+                    (static_cast<uint64_t>(bytes.size()) + gciv::PAYLOAD_CHUNK_BYTES - 1u) /
+                    gciv::PAYLOAD_CHUNK_BYTES);
+                asi_.bytes = std::move(bytes);
+                asi_.hash = hash;
+                asi_.has = true;
+                std::printf("[GrandCoopIV] Hosting loader ASI '%s' (%u bytes, hash=0x%016" PRIx64 ")\n",
+                            path.c_str(), static_cast<unsigned>(asi_.bytes.size()), hash);
+                std::fflush(stdout);
+            }
+            return;
+        }
+    }
+
     std::vector<std::string> buildPayloadCandidatePaths() const {
         std::vector<std::string> candidates;
         auto addUnique = [&](const std::string& p) {
@@ -716,6 +760,7 @@ private:
     }
 
     void loadInitialPayload() {
+        refreshAsi();
         auto candidates = buildPayloadCandidatePaths();
         for (const auto& path : candidates) {
             FileStatInfo st = statFile(path);
@@ -755,6 +800,7 @@ private:
     }
 
     void checkPayloadUpdate() {
+        refreshAsi();
         std::string targetPath = activePayloadPath_;
         FileStatInfo st{};
 
@@ -1638,11 +1684,19 @@ private:
     }
 
     void handleClientManifestReq(const sockaddr_in& from, const uint8_t* payload, size_t payloadLen) {
-        (void)payload;
-        (void)payloadLen;
+        gciv::ClientManifestReqPayload req{};
+        if (payloadLen >= sizeof(req)) std::memcpy(&req, payload, sizeof(req));
+        const bool wantAsi = req.fileId == gciv::FILE_LOADER_ASI;
 
         gciv::ClientManifestRespPayload resp{};
-        if (hasPayload_ && !payloadBytes_.empty()) {
+        resp.fileId = static_cast<uint8_t>(wantAsi ? gciv::FILE_LOADER_ASI : gciv::FILE_PAYLOAD_DLL);
+        if (wantAsi && asi_.has && !asi_.bytes.empty()) {
+            resp.payloadHash = asi_.hash;
+            resp.totalBytes = static_cast<uint32_t>(asi_.bytes.size());
+            resp.totalChunks = asi_.chunks;
+            resp.chunkSize = gciv::PAYLOAD_CHUNK_BYTES;
+            resp.hasPayload = 1;
+        } else if (!wantAsi && hasPayload_ && !payloadBytes_.empty()) {
             resp.payloadHash = payloadHash_;
             resp.totalBytes = static_cast<uint32_t>(payloadBytes_.size());
             resp.totalChunks = payloadTotalChunks_;
@@ -1660,9 +1714,6 @@ private:
     }
 
     void handleClientChunkReq(const sockaddr_in& from, const uint8_t* payload, size_t payloadLen) {
-        if (!hasPayload_ || payloadBytes_.empty()) {
-            return;
-        }
         if (payloadLen < sizeof(gciv::ClientChunkReqPayload)) {
             return;
         }
@@ -1670,7 +1721,14 @@ private:
         gciv::ClientChunkReqPayload req{};
         std::memcpy(&req, payload, sizeof(req));
 
-        if (req.payloadHash != payloadHash_ || req.startChunk >= payloadTotalChunks_) {
+        const bool wantAsi = req.fileId == gciv::FILE_LOADER_ASI;
+        const std::vector<uint8_t>& fileBytes = wantAsi ? asi_.bytes : payloadBytes_;
+        const uint64_t fileHash = wantAsi ? asi_.hash : payloadHash_;
+        const uint32_t fileChunks = wantAsi ? asi_.chunks : payloadTotalChunks_;
+        if (fileBytes.empty() || (wantAsi ? !asi_.has : !hasPayload_)) {
+            return;
+        }
+        if (req.payloadHash != fileHash || req.startChunk >= fileChunks) {
             return;
         }
 
@@ -1683,23 +1741,23 @@ private:
 
         for (uint16_t i = 0; i < count; ++i) {
             uint32_t chunkIdx = req.startChunk + static_cast<uint32_t>(i);
-            if (chunkIdx >= payloadTotalChunks_) {
+            if (chunkIdx >= fileChunks) {
                 break;
             }
             size_t offset = static_cast<size_t>(chunkIdx) * gciv::PAYLOAD_CHUNK_BYTES;
-            if (offset >= payloadBytes_.size()) {
+            if (offset >= fileBytes.size()) {
                 break;
             }
-            size_t remaining = payloadBytes_.size() - offset;
+            size_t remaining = fileBytes.size() - offset;
             uint16_t dataLen = static_cast<uint16_t>(
                 std::min<size_t>(remaining, gciv::PAYLOAD_CHUNK_BYTES));
 
             gciv::ClientChunkDataPayload chunk{};
-            chunk.payloadHash = payloadHash_;
+            chunk.payloadHash = fileHash;
             chunk.chunkIndex = chunkIdx;
             chunk.dataLen = dataLen;
-            chunk.reserved = 0;
-            std::memcpy(chunk.data, payloadBytes_.data() + offset, dataLen);
+            chunk.fileId = req.fileId;
+            std::memcpy(chunk.data, fileBytes.data() + offset, dataLen);
 
             sendUnreliableRaw(from, gciv::MsgType::ClientChunkData, chunkIdx, 0,
                               &chunk, sizeof(chunk));

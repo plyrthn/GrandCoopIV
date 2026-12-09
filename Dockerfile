@@ -8,10 +8,14 @@ RUN g++ -O2 -s -static -std=c++17 -Isrc src/server/main.cpp -o GrandCoopIV.Serve
 RUN i686-w64-mingw32-g++ -shared -O2 -s -ffunction-sections -fdata-sections -Wl,--gc-sections -std=c++17 \
       -DGCIV_PAYLOAD_DLL -static -static-libgcc -static-libstdc++ -Isrc \
       src/client/payload_main.cpp -o GrandCoopIV.Client.dll -lws2_32 -luser32
+RUN i686-w64-mingw32-g++ -shared -O2 -s -ffunction-sections -fdata-sections -Wl,--gc-sections -std=c++17 \
+      -static -static-libgcc -static-libstdc++ -Isrc \
+      src/client/loader_main.cpp -o GrandCoopIV.asi -lws2_32 -luser32
 
 FROM scratch
 COPY --from=build /src/GrandCoopIV.Server /app/GrandCoopIV.Server
 COPY --from=build /src/GrandCoopIV.Client.dll /app/GrandCoopIV.Client.dll
+COPY --from=build /src/GrandCoopIV.asi /app/GrandCoopIV.asi
 WORKDIR /data
 EXPOSE 4498/udp
 ENTRYPOINT ["/app/GrandCoopIV.Server"]

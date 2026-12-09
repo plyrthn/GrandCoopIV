@@ -670,6 +670,17 @@ public:
         return (ep >= 0 && ep <= 2) ? ep : 0;
     }
 
+    // overlay accent per episode (IV, TLaD, TBoGT), matching the game's own menu colours
+    void GetEpisodeAccent(uint8_t& r, uint8_t& g, uint8_t& b) const {
+        static const uint8_t kAccent[3][3] = {
+            { 240, 160,   0 },   // IV
+            { 178,  24,  28 },   // The Lost and Damned
+            { 215,  17, 110 },   // The Ballad of Gay Tony
+        };
+        const uint8_t* c = kAccent[GetCurrentEpisodeMemory()];
+        r = c[0]; g = c[1]; b = c[2];
+    }
+
     std::string GetCurrentCutsceneName() const {
         if (!pszCurrentCutsceneName_) return {};
         // Safely check first byte and cap length at 47

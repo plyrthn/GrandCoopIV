@@ -92,6 +92,7 @@ public:
                  static_cast<unsigned>(LOADER_ABI_VERSION));
 
         cfg_.Load();
+        CleanupLoaderUpdateLeftovers();
 
         // Wait briefly for game image init and FusionFix hook installation before chaining CGameProcess
         for (int i = 0; i < 15 && !shuttingDown_.load(); ++i) {
@@ -390,11 +391,14 @@ private:
                reinterpret_cast<const sockaddr*>(&dlServerAddr_), sizeof(dlServerAddr_));
     }
 
-    void BeginConnectOrUpdate(bool isServerPush, bool forceCheck, uint64_t expectedHash) {
-        if (!isServerPush) {
+    void BeginConnectOrUpdate(bool isServerPush, bool forceCheck, uint64_t expectedHash,
+                              uint16_t fileId = FILE_PAYLOAD_DLL) {
+        if (!isServerPush && fileId == FILE_PAYLOAD_DLL) {
             SaveNetworkSettingsToIni();
+            asiCheckPending_ = cfg_.autoUpdateLoader;
         }
         AbortDownload();
+        dlFileId_ = fileId;
 
         if (!EnsureWinsock()) {
             statusText_ = "Winsock init failed";
@@ -455,7 +459,13 @@ private:
     }
 
     void TickUpdater(uint32_t nowMs) {
-        if (updateState_ == UpdateState::Idle) return;
+        if (updateState_ == UpdateState::Idle) {
+            if (asiCheckPending_) {
+                asiCheckPending_ = false;
+                BeginConnectOrUpdate(false, false, 0, FILE_LOADER_ASI);
+            }
+            return;
+        }
 
         if (updateState_ == UpdateState::ReadyToHotSwap) {
             PerformHotSwap();
@@ -494,6 +504,12 @@ private:
                 payloadLen >= sizeof(ClientManifestRespPayload)) {
                 ClientManifestRespPayload resp{};
                 std::memcpy(&resp, payload, sizeof(resp));
+                if (resp.fileId != dlFileId_) {
+                    // old server answered the payload manifest to a loader request, nothing to update from
+                    GCIV_LOG("Loader: server has no loader update support (file=%u)", static_cast<unsigned>(resp.fileId));
+                    AbortDownload();
+                    break;
+                }
                 HandleManifestResp(resp, nowMs);
                 if (updateState_ == UpdateState::Idle || updateState_ == UpdateState::ReadyToHotSwap) {
                     break;
@@ -513,14 +529,16 @@ private:
                 if (manifestRetries_ >= 10) {
                     GCIV_LOG("Loader: Manifest request timed out for %s:%u", cfg_.serverIp.c_str(), cfg_.serverPort);
                     AbortDownload();
-                    statusText_ = "Server unreachable - check IP/port";
-                    PushToast("Server unreachable - check IP/port");
+                    if (dlFileId_ == FILE_PAYLOAD_DLL) {
+                        statusText_ = "Server unreachable - check IP/port";
+                        PushToast("Server unreachable - check IP/port");
+                    }
                     return;
                 }
                 ClientManifestReqPayload req{};
                 req.cachedHash       = forceCheck_ ? 0ULL : loadedPayloadHash_;
                 req.loaderAbiVersion = LOADER_ABI_VERSION;
-                req.reserved         = 0;
+                req.fileId           = dlFileId_;
                 SendDlPacket(MsgType::ClientManifestReq, &req, sizeof(req));
                 ++manifestRetries_;
                 lastManifestMs_ = nowMs;
@@ -552,9 +570,12 @@ private:
                 GCIV_LOG("Loader: Download stalled at %u/%u chunks",
                          static_cast<unsigned>(dlReceivedChunks_),
                          static_cast<unsigned>(dlTotalChunks_));
+                bool wasLoader = (dlFileId_ == FILE_LOADER_ASI);
                 AbortDownload();
-                statusText_ = "Download timed out - retry";
-                PushToast("Update download timed out - please retry");
+                if (!wasLoader) {
+                    statusText_ = "Download timed out - retry";
+                    PushToast("Update download timed out - please retry");
+                }
                 return;
             }
 
@@ -566,6 +587,10 @@ private:
     }
 
     void HandleManifestResp(const ClientManifestRespPayload& resp, uint32_t nowMs) {
+        if (dlFileId_ == FILE_LOADER_ASI) {
+            HandleLoaderManifest(resp, nowMs);
+            return;
+        }
         GCIV_LOG("Loader: ManifestResp hasPayload=%u hash=%08X%08X bytes=%u chunks=%u chunkSize=%u",
                  static_cast<unsigned>(resp.hasPayload),
                  static_cast<uint32_t>(resp.payloadHash >> 32),
@@ -659,6 +684,9 @@ private:
         std::memcpy(&chunkIdx, payload + offsetof(ClientChunkDataPayload, chunkIndex),  sizeof(chunkIdx));
         std::memcpy(&dataLen,  payload + offsetof(ClientChunkDataPayload, dataLen),     sizeof(dataLen));
 
+        uint16_t chunkFile = 0;
+        std::memcpy(&chunkFile, payload + offsetof(ClientChunkDataPayload, fileId), sizeof(chunkFile));
+        if (chunkFile != dlFileId_) return;
         if (pktHash != dlHash_ || chunkIdx >= dlTotalChunks_) return;
         if (dataLen == 0 || dataLen > dlChunkSize_) return;
         if (payloadLen < offsetof(ClientChunkDataPayload, data) + dataLen) return;
@@ -720,13 +748,102 @@ private:
                 req.payloadHash = dlHash_;
                 req.startChunk  = burstStart;
                 req.count       = burstCount;
-                req.reserved    = 0;
+                req.fileId      = dlFileId_;
                 SendDlPacket(MsgType::ClientChunkReq, &req, sizeof(req));
             }
         }
     }
 
+    std::string GetOwnPath() const {
+        HMODULE self = nullptr;
+        if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                reinterpret_cast<LPCSTR>(&LoaderApp::HostLogCallback), &self)) {
+            return {};
+        }
+        char buf[MAX_PATH] = {};
+        DWORD n = GetModuleFileNameA(self, buf, MAX_PATH);
+        return (n > 0 && n < MAX_PATH) ? std::string(buf, n) : std::string();
+    }
+
+    // leftovers from a previous self update (the running dll can be renamed but not deleted)
+    void CleanupLoaderUpdateLeftovers() {
+        std::string own = GetOwnPath();
+        if (own.empty()) return;
+        DeleteFileA((own + ".old").c_str());
+        DeleteFileA((own + ".new").c_str());
+    }
+
+    void HandleLoaderManifest(const ClientManifestRespPayload& resp, uint32_t nowMs) {
+        if (resp.hasPayload == 0) {
+            AbortDownload();
+            return;
+        }
+        uint32_t expectedChunks = (resp.chunkSize > 0)
+            ? ((resp.totalBytes + resp.chunkSize - 1u) / resp.chunkSize) : 0u;
+        if (resp.totalBytes == 0 || resp.totalBytes > 8u * 1024u * 1024u || resp.chunkSize == 0 ||
+            resp.chunkSize > PAYLOAD_CHUNK_BYTES || resp.totalChunks != expectedChunks) {
+            GCIV_LOG("Loader: ignoring malformed loader manifest");
+            AbortDownload();
+            return;
+        }
+        std::string own = GetOwnPath();
+        std::vector<uint8_t> ownBytes;
+        if (own.empty() || !ReadFileBytes(own, ownBytes)) {
+            GCIV_LOG("Loader: cannot read own file for update check");
+            AbortDownload();
+            return;
+        }
+        if (ComputeFnv1a64(ownBytes.data(), ownBytes.size()) == resp.payloadHash) {
+            GCIV_LOG("Loader: loader is up to date");
+            AbortDownload();
+            return;
+        }
+
+        dlHash_           = resp.payloadHash;
+        dlTotalBytes_     = resp.totalBytes;
+        dlTotalChunks_    = resp.totalChunks;
+        dlChunkSize_      = resp.chunkSize;
+        dlReceivedChunks_ = 0;
+        dlWindowBase_     = 0;
+        dlStartMs_        = nowMs;
+        dlLastProgressMs_ = nowMs;
+        dlBuffer_.assign(dlTotalBytes_, 0);
+        dlChunkReceived_.assign(dlTotalChunks_, 0);
+        dlChunkLastReqMs_.assign(dlTotalChunks_, 0);
+        updateState_ = UpdateState::Downloading;
+        GCIV_LOG("Loader: newer loader on server, downloading %u bytes", static_cast<unsigned>(dlTotalBytes_));
+        SendSlidingWindowRequests(nowMs);
+    }
+
+    void FinishLoaderUpdate() {
+        CloseDownloadSocket();
+        std::string own = GetOwnPath();
+        bool ok = !own.empty() && ComputeFnv1a64(dlBuffer_.data(), dlBuffer_.size()) == dlHash_;
+        if (ok) {
+            std::string tmp = own + ".new";
+            std::string old = own + ".old";
+            DeleteFileA(old.c_str());
+            ok = WriteFileBytes(tmp, dlBuffer_.data(), dlBuffer_.size()) &&
+                 MoveFileExA(own.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING);
+            if (ok && !MoveFileExA(tmp.c_str(), own.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+                MoveFileExA(old.c_str(), own.c_str(), MOVEFILE_REPLACE_EXISTING);
+                ok = false;
+            }
+        }
+        AbortDownload();
+        if (ok) {
+            GCIV_LOG("Loader: new loader written, active after a game restart");
+            PushToast("Grand Coop IV loader updated, restart the game to apply it");
+        } else {
+            GCIV_LOG("Loader ERROR: loader self update failed (err=%lu)", GetLastError());
+        }
+    }
+
     void FinishDownloadAndPrepareSwap() {
+        if (dlFileId_ == FILE_LOADER_ASI) {
+            FinishLoaderUpdate();
+            return;
+        }
         CloseDownloadSocket();
         uint32_t elapsedMs = (GetTickCount() >= dlStartMs_) ? (GetTickCount() - dlStartMs_) : 0;
         uint64_t computed  = ComputeFnv1a64(dlBuffer_.data(), dlBuffer_.size());
@@ -1229,6 +1346,8 @@ private:
         if (toasts_.empty()) return;
 
         float ty = 0.060f;
+        uint8_t ar = 255, ag = 255, ab = 255;
+        IVHooks::Instance().GetEpisodeAccent(ar, ag, ab);
         for (const auto& t : toasts_) {
             uint32_t age = (nowMs >= t.createdMs) ? (nowMs - t.createdMs) : 0;
             uint8_t alpha = 230;
@@ -1236,12 +1355,13 @@ private:
                 float rem = static_cast<float>(t.durationMs - age) / 600.0f;
                 alpha = static_cast<uint8_t>(ClampF(rem, 0.0f, 1.0f) * 230.0f);
             }
-            float w = ClampF(0.026f + static_cast<float>(t.text.size()) * 0.0056f, 0.18f, 0.50f);
+            // plain translucent black box and white text, like the game's own help text
+            float w = ClampF(0.020f + static_cast<float>(t.text.size()) * 0.0062f, 0.16f, 0.50f);
             float x = 0.98f - w;
-            DrawRectTL(x, ty, w, 0.028f, 12, 16, 26, alpha);
-            DrawRectTL(x, ty, 0.004f, 0.028f, 250, 204, 21, alpha);
-            DrawTextLeft(x + 0.010f, ty + 0.005f, 0.18f, 0.27f, 242, 246, 252, alpha, t.text.c_str());
-            ty += 0.032f;
+            DrawRectTL(x, ty, w, 0.034f, 0, 0, 0, static_cast<uint8_t>(alpha * 0.6f));
+            DrawRectTL(x, ty + 0.031f, w, 0.003f, ar, ag, ab, alpha);
+            DrawTextLeft(x + 0.008f, ty + 0.0055f, 0.20f, 0.30f, 255, 255, 255, alpha, t.text.c_str());
+            ty += 0.038f;
         }
     }
 
@@ -1334,6 +1454,8 @@ private:
     uint32_t              lastManifestMs_   = 0;
     bool                  isServerPush_     = false;
     bool                  forceCheck_       = false;
+    uint16_t              dlFileId_         = FILE_PAYLOAD_DLL;
+    bool                  asiCheckPending_  = false;
     uint64_t              expectedPushHash_ = 0;
 
     uint64_t              dlHash_           = 0;
