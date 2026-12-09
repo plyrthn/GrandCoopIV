@@ -161,5 +161,20 @@ inline void ToastStack(std::deque<Toast>& toasts, uint32_t nowMs) {
     }
 }
 
+#ifdef GCIV_DEBUG
+// debug only: one sample line per font id, to find which one the base game menus use
+inline void FontPreview() {
+    Rect(0.03f, 0.06f, 0.46f, 0.50f, 0, 0, 0, 200);
+    TextLeft(0.04f, 0.07f, 0.24f, 0.34f, 255, 255, 255, 255, "Font ids (F10 closes)");
+    for (uint32_t id = 0; id < 8; ++id) {
+        char line[64];
+        std::snprintf(line, sizeof(line), "%u  Grand Coop IV 0123 abcxyz", id);
+        TextSetup(0.30f, 0.42f, 255, 255, 255, 255);
+        iv::SetTextFont(id);
+        iv::DisplayTextWithLiteralString(0.04f, 0.12f + 0.052f * id, "STRING", line);
+    }
+}
+#endif
+
 } // namespace ui
 } // namespace gciv

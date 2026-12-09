@@ -90,7 +90,13 @@ public:
             } else if (WasKeyJustPressed(VK_F12)) {
                 ride.UnfreezePlayer();
             }
+#ifdef GCIV_DEBUG
+            if (WasKeyJustPressed(VK_F10)) fontPreview_ = !fontPreview_;
+#endif
         }
+#ifdef GCIV_DEBUG
+        if (fontPreview_) ui::FontPreview();
+#endif
 
         // If Partner became Host while CharStudio was open, close it cleanly
         if (activeMenu_ == ActiveMenu::CharStudio && net.IsConnected() && net.IsHost()) {
@@ -645,6 +651,9 @@ private:
     float                 lastMouseY_     = -1.0f;
 
     int                   editingField_   = -1;
+#ifdef GCIV_DEBUG
+    bool                  fontPreview_    = false;
+#endif
     std::string           editBuf_;
 
     int                   selectedPreset_ = 0;
