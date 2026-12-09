@@ -6,6 +6,7 @@
 #include "iv_hooks.hpp"
 #include "iv_natives.hpp"
 #include "config.hpp"
+#include "net_activation.hpp"
 #include "net_client.hpp"
 #include "char_studio.hpp"
 #include "world_sync.hpp"
@@ -153,6 +154,10 @@ public:
             inTick_.store(false);
             return;
         }
+
+        // one-shot: force the engine's own network layer up in SP (config gated)
+        IVHooks::Instance().SetTickPhase("net.Activate");
+        netAct_.Tick(cfg_.enableNetworkLayer);
 
         // Poll UDP network packets
         IVHooks::Instance().SetTickPhase("net.Poll");
@@ -448,6 +453,7 @@ private:
 
     ClientConfig      cfg_;
     NetClient         net_;
+    NetActivation     netAct_;
     CharStudio        studio_;
     WorldSync         world_;
     PartnerRide       ride_;

@@ -23,6 +23,8 @@ struct ClientConfig {
     bool        autoFollowHost = true;
     bool        debugTelemetry = false;
     bool        autoUpdateLoader = true;
+    bool        enableNetworkLayer = true;
+    bool        physicsVehicleSync = false;
 
     std::string GetIniPath() const {
         return Logger::Instance().GetAsiDir() + "GrandCoopIV.ini";
@@ -102,6 +104,10 @@ struct ClientConfig {
                 debugTelemetry = ParseBool(val, debugTelemetry);
             } else if (key == "AutoUpdateLoader") {
                 autoUpdateLoader = ParseBool(val, autoUpdateLoader);
+            } else if (key == "EnableNetworkLayer") {
+                enableNetworkLayer = ParseBool(val, enableNetworkLayer);
+            } else if (key == "PhysicsVehicleSync") {
+                physicsVehicleSync = ParseBool(val, physicsVehicleSync);
             }
         }
         std::fclose(fp);
@@ -128,7 +134,9 @@ struct ClientConfig {
                      "PartnerHud=%s\n"
                      "AutoFollowHost=%s\n"
                      "DebugTelemetry=%s\n"
-                     "AutoUpdateLoader=%s\n",
+                     "AutoUpdateLoader=%s\n"
+                     "EnableNetworkLayer=%s\n"
+                     "PhysicsVehicleSync=%s\n",
                      serverIp.c_str(),
                      static_cast<unsigned>(serverPort),
                      username.c_str(),
@@ -138,7 +146,9 @@ struct ClientConfig {
                      partnerHud ? "true" : "false",
                      autoFollowHost ? "true" : "false",
                      debugTelemetry ? "true" : "false",
-                     autoUpdateLoader ? "true" : "false");
+                     autoUpdateLoader ? "true" : "false",
+                     enableNetworkLayer ? "true" : "false",
+                     physicsVehicleSync ? "true" : "false");
         std::fclose(fp);
     }
 };

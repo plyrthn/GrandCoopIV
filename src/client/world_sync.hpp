@@ -466,6 +466,7 @@ public:
         if (!iv::DoesCharExist(localPed)) return;
 
         const bool isHost = net.IsHost();
+        physicsVehSync_ = cfg.physicsVehicleSync;
 
         // 1. Update smooth fade regroup state machine (if active)
         TickFadeRegroup(nowMs, localPed);
@@ -1523,6 +1524,16 @@ private:
                 if (curSpd > 0.25f) {
                     iv::SetCarForwardSpeed(e.handle, 0.0f);
                 }
+            } else if (physicsVehSync_) {
+                // Physics-driven: no per-frame teleport, so the engine's wheel/tyre sim
+                // actually runs and the wheels spin. Heading is still slerped to the
+                // target and forward speed set, so the copy follows the owner's path.
+                // Large drift is still hard-corrected by the dist>14 branch above.
+                float aRot = 1.0f - std::exp(-14.0f * dt);
+                float nqx, nqy, nqz, nqw;
+                Math::QuatSlerp(cqx, cqy, cqz, cqw, tqx, tqy, tqz, tqw, aRot, nqx, nqy, nqz, nqw);
+                iv::SetVehicleQuaternion(e.handle, nqx, nqy, nqz, nqw);
+                iv::SetCarForwardSpeed(e.handle, Math::Clamp(horizSpeed, 0.0f, 55.0f));
             } else {
                 // Moving vehicle: smooth position lerp with Z-clamp + quaternion slerp + wheel-aligned forward speed
                 float aPos = 1.0f - std::exp(-16.0f * dt);
@@ -2011,6 +2022,11 @@ private:
 
     WorldStatePayload lastWorldState_{};
     bool              hasWorldState_ = false;
+
+    // Physics-driven vehicle movement (config PhysicsVehicleSync). When on, moving
+    // copies are driven by heading + forward speed instead of a per-frame teleport,
+    // so the engine's wheel/tyre physics actually runs. Set from Tick.
+    bool              physicsVehSync_ = false;
 
     bool              hostCutsceneActive_ = false;
     std::string       hostCutsceneName_;
