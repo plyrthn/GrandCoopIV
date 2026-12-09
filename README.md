@@ -134,7 +134,7 @@ All screenshots were taken in-game.
 - **One-button ride along (`F8`)**: unlocks and seats you into an open passenger
   seat in the Host's vehicle; if the car is full or the Host is on foot, the
   Host spawns a synced Wingman ride near them automatically
-- **Quick travel &amp; recovery**: teleport to the Host (`F11`), summon all
+- **Quick travel &amp; recovery**: teleport to the Host (`F10`), summon all
   players, swap driver/passenger seats, or recover from a stuck state with
   Unfreeze (`F12`)
 
@@ -272,7 +272,7 @@ whenever you edit settings in `F9` or `F7`):
 | `F7` | Open or close the Grand Coop IV menu (ride along, host swap, teleports, toggles) |
 | `F6` | Open or close the Partner Character Studio (Co-op Partners only) |
 | `F8` | Hop into an open seat in the Host's vehicle, or request a synced Wingman ride |
-| `F11` | Teleport / smooth fade regroup to the Mission Host |
+| `F10` | Teleport / smooth fade regroup to the Mission Host |
 | `F12` | Unfreeze player (recovery if stuck after a transition or cutscene) |
 | `Arrow keys` / `Enter` / `Backspace` / `Esc` | Navigate menus, edit/toggle values, or close |
 | `Mouse` | Hover and left-click rows in any Grand Coop IV menu |
@@ -281,7 +281,7 @@ whenever you edit settings in `F9` or `F7`):
 
 - Heavily scripted mission set-pieces (forced animations, tight interior
   triggers, scripted car chases, or phone-call checkpoints) can occasionally
-  desync or leave a Partner waiting outside — press **`F11`** to regroup to the
+  desync or leave a Partner waiting outside — press **`F10`** to regroup to the
   Host or **`F12`** to unfreeze if needed.
 - GTA IV Story Mode mission scripts only execute on the Mission Host's game;
   Partners can fight enemies, drive alongside, and trigger damage synced back to

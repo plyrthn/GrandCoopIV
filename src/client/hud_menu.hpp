@@ -85,13 +85,13 @@ public:
                 }
             } else if (WasKeyJustPressed(VK_F8)) {
                 ride.TriggerRideAlong(net, world, nowMs);
-            } else if (WasKeyJustPressed(VK_F11)) {
+            } else if (WasKeyJustPressed(VK_F10)) {
                 ride.TeleportToHost(net, world, nowMs);
             } else if (WasKeyJustPressed(VK_F12)) {
                 ride.UnfreezePlayer();
             }
 #ifdef GCIV_DEBUG
-            if (WasKeyJustPressed(VK_F10)) fontPreview_ = !fontPreview_;
+            if (WasKeyJustPressed(VK_INSERT)) fontPreview_ = !fontPreview_;
 #endif
         }
 #ifdef GCIV_DEBUG
@@ -359,7 +359,7 @@ private:
             { "Partner Character Studio", isHost ? "Partners Only" : "[F6]",       false, conn && isHost },
             { isHost ? "Pass Mission Host Role" : "Claim Mission Host Role",
               conn ? "[ENTER]" : "Offline",                                        false, !conn },
-            { "Teleport to Host",       "[F11]",                                   false, !conn || isHost },
+            { "Teleport to Host",       "[F10]",                                   false, !conn || isHost },
             { "Summon All Players",     conn ? "[ENTER]" : "Offline",              false, !conn },
             { "Swap Driver / Passenger","",                                        false, false },
             { "Unfreeze Player",        "[F12]",                                   false, false },

@@ -81,7 +81,7 @@ public:
         (void)nowMs;
     }
 
-    // F11 Teleport to Host
+    // F10 Teleport to Host
     void TeleportToHost(NetClient& net, WorldSync& world, uint32_t nowMs) {
         if (!net.IsConnected()) {
             Notify("Not connected to a server.");

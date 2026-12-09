@@ -267,7 +267,7 @@ The server has no authentication, so publish the port only on a LAN or a VPN.
      (or request a synced Wingman ride if the car is full).
    - Press **`F7`** for the full co-op menu (Claim/Pass Host, Summon All
      Players, Swap Driver/Passenger, Clean World &amp; Cutscene Sync toggles),
-     **`F11`** to teleport to the Host, and **`F12`** to unfreeze if you ever
+     **`F10`** to teleport to the Host, and **`F12`** to unfreeze if you ever
      get stuck after a scripted transition.
 
 ---
@@ -311,7 +311,7 @@ Check these log files first when diagnosing an issue:
     **Pass Mission Host Role** (as the Host), or set `HostUsername=<name>` in
     `GrandCoopIV.Server.ini`.
 - **Stuck or frozen after a mission transition or cutscene:**
-  - Press **`F12`** to unfreeze your character immediately, then **`F11`** to
+  - Press **`F12`** to unfreeze your character immediately, then **`F10`** to
     regroup with the Mission Host.
 - **Partner can't open `F6` Character Studio:**
   - Check the top HUD pill — if you are currently the **Mission Host**, `F6` is
