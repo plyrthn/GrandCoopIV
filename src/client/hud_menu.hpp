@@ -300,49 +300,38 @@ private:
 
         // Draw outer panel background + amber header bar
         float totalH = headerH + count * rowH + footerH;
-        DrawRectTL(panelX, panelY, panelW, totalH, 10, 14, 22, 218);
-        DrawRectTL(panelX, panelY, panelW, 0.004f, 250, 204, 21, 245); // gold top accent
-        DrawRectTL(panelX, panelY + 0.004f, panelW, headerH - 0.004f, 18, 24, 38, 235);
+        const auto& th = IVHooks::Instance().GetEpisodeTheme();
+        DrawRectTL(panelX, panelY, panelW, totalH, 0, 0, 0, 180);
+        DrawRectTL(panelX, panelY, panelW, 0.003f, th.accent[0], th.accent[1], th.accent[2], 255);
 
-        DrawTextLeft(panelX + 0.012f, panelY + 0.010f, 0.28f, 0.42f, 250, 204, 21, 255, title);
-        DrawTextLeft(panelX + 0.012f, panelY + 0.036f, 0.17f, 0.26f, 180, 195, 215, 230, subtitle.c_str());
+        DrawTextLeft(panelX + 0.012f, panelY + 0.010f, 0.28f, 0.42f, th.title[0], th.title[1], th.title[2], 255, title);
+        DrawTextLeft(panelX + 0.012f, panelY + 0.036f, 0.17f, 0.26f, th.text[0], th.text[1], th.text[2], 230, subtitle.c_str());
 
         // Rows
         float ry = panelY + headerH;
         for (int i = 0; i < count; ++i) {
             bool sel = (i == selectedIdx_);
             if (sel) {
-                DrawRectTL(panelX + 0.003f, ry + 0.002f, panelW - 0.006f, rowH - 0.004f, 38, 92, 168, 225);
-                DrawRectTL(panelX + 0.003f, ry + 0.002f, 0.004f, rowH - 0.004f, 250, 204, 21, 255);
-            } else if ((i & 1) == 1) {
-                DrawRectTL(panelX, ry, panelW, rowH, 16, 21, 32, 110);
+                DrawRectTL(panelX + 0.003f, ry + 0.002f, panelW - 0.006f, rowH - 0.004f, th.back[0], th.back[1], th.back[2], 200);
             }
 
-            uint8_t lr = 238, lg = 242, lb = 248;
-            if (rows[i].disabled) {
-                if (sel) { lr = 198; lg = 208; lb = 224; }
-                else     { lr = 128; lg = 136; lb = 148; }
-            } else if (rows[i].accent) {
-                lr = 250; lg = 204; lb = 21;
-            }
+            // selected row text takes the select colour, like the game's own menus
+            const uint8_t* rc = sel ? th.select : th.text;
+            uint8_t lr = rc[0], lg = rc[1], lb = rc[2];
+            if (rows[i].disabled) { lr = lg = lb = sel ? 170 : 100; }
+            else if (rows[i].accent && !sel) { lr = th.accent[0]; lg = th.accent[1]; lb = th.accent[2]; }
 
             DrawTextLeft(panelX + 0.014f, ry + 0.006f, 0.21f, 0.32f, lr, lg, lb, 255, rows[i].label.c_str());
             if (!rows[i].value.empty()) {
-                uint8_t vr = sel ? 255 : 160;
-                uint8_t vg = sel ? 235 : 210;
-                uint8_t vb = sel ? 140 : 250;
-                if (rows[i].disabled) {
-                    if (sel) { vr = 198; vg = 208; vb = 224; }
-                    else     { vr = 128; vg = 136; vb = 148; }
-                }
+                uint8_t vr = lr, vg = lg, vb = lb;
                 DrawTextRight(panelX + panelW - 0.012f, ry + 0.006f, 0.20f, 0.31f, vr, vg, vb, 255, rows[i].value.c_str());
             }
             ry += rowH;
         }
 
         // Footer bar
-        DrawRectTL(panelX, ry, panelW, footerH, 14, 18, 28, 240);
-        DrawTextLeft(panelX + 0.012f, ry + 0.006f, 0.16f, 0.24f, 155, 170, 192, 230, footerHint);
+        DrawRectTL(panelX, ry, panelW, footerH, 0, 0, 0, 255);
+        DrawTextLeft(panelX + 0.012f, ry + 0.006f, 0.16f, 0.24f, th.text[0], th.text[1], th.text[2], 230, footerHint);
 
         return action;
     }
@@ -664,7 +653,7 @@ private:
         std::snprintf(mid, sizeof(mid), "%s  |  %ums", hint.c_str(), static_cast<unsigned>(net.GetPingMs()));
         DrawTextLeft(barX + barW + 0.012f, pillY + 0.007f, 0.17f, 0.27f, 232, 238, 246, 245, mid);
 
-        DrawTextRight(pillX + pillW - 0.010f, pillY + 0.007f, 0.17f, 0.27f, 250, 204, 21, 255, "[F8] Ride");
+        DrawTextRight(pillX + pillW - 0.010f, pillY + 0.007f, 0.17f, 0.27f, ar, ag, ab, 255, "[F8] Ride");
     }
 
     // --- Toast Notification Stack ---

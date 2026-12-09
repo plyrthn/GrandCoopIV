@@ -677,14 +677,20 @@ public:
         return (ep >= 0 && ep <= 2) ? ep : 0;
     }
 
-    // overlay accent per episode (IV, TLaD, TBoGT), matching the game's own menu colours
-    void GetEpisodeAccent(uint8_t& r, uint8_t& g, uint8_t& b) const {
-        static const uint8_t kAccent[3][3] = {
-            { 240, 160,   0 },   // IV
-            { 178,  24,  28 },   // The Lost and Damned
-            { 215,  17, 110 },   // The Ballad of Gay Tony
+    // overlay colours per episode, copied from Liberty's Legacy's own episode themes (IV, TLaD, TBoGT)
+    struct EpisodeTheme {
+        uint8_t title[3], text[3], select[3], back[3], accent[3];
+    };
+    const EpisodeTheme& GetEpisodeTheme() const {
+        static const EpisodeTheme kThemes[3] = {
+            { {140, 140, 140}, {140, 140, 140}, {240, 160,   0}, {62, 62, 62}, {240, 160,   0} },
+            { {140, 140, 140}, {140, 140, 140}, {118,   3,   5}, {62, 62, 62}, {118,   3,   5} },
+            { {131,  66, 147}, {215,  17, 110}, {255, 255, 255}, {33, 35, 35}, {215,  17, 110} },
         };
-        const uint8_t* c = kAccent[GetCurrentEpisodeMemory()];
+        return kThemes[GetCurrentEpisodeMemory()];
+    }
+    void GetEpisodeAccent(uint8_t& r, uint8_t& g, uint8_t& b) const {
+        const uint8_t* c = GetEpisodeTheme().accent;
         r = c[0]; g = c[1]; b = c[2];
     }
 
