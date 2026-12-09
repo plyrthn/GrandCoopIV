@@ -4,6 +4,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
+DBG=""
+[[ "${DEBUG:-0}" == "1" ]] && DBG="-DGCIV_DEBUG" && echo "[build] DEBUG build: [GCDBG] diagnostics and probes enabled"
 mkdir -p dist/server/linux/client dist/server/windows/client dist/client dist/tests
 
 echo "[build] Compiling Linux server -> dist/server/linux/GrandCoopIV.Server"
@@ -29,7 +31,7 @@ g++ -O2 -std=c++17 -Wall -Wextra -Isrc \
 
 if [[ -f src/client/loader_main.cpp ]]; then
     echo "[build] Compiling Windows permanent loader ASI -> dist/client/GrandCoopIV.asi"
-    i686-w64-mingw32-g++ -shared -O2 -s -ffunction-sections -fdata-sections -Wl,--gc-sections -std=c++17 -Wall -Wextra -static -static-libgcc -static-libstdc++ -Isrc \
+    i686-w64-mingw32-g++ -shared -O2 -s -ffunction-sections -fdata-sections -Wl,--gc-sections -std=c++17 -Wall -Wextra $DBG -static -static-libgcc -static-libstdc++ -Isrc \
         src/client/loader_main.cpp \
         -o dist/client/GrandCoopIV.asi \
         -lws2_32 -luser32
@@ -37,7 +39,7 @@ fi
 
 if [[ -f src/client/payload_main.cpp ]]; then
     echo "[build] Compiling Windows hot-reloadable payload DLL -> dist/client/GrandCoopIV.Client.dll"
-    i686-w64-mingw32-g++ -shared -O2 -s -ffunction-sections -fdata-sections -Wl,--gc-sections -std=c++17 -Wall -Wextra -DGCIV_PAYLOAD_DLL -static -static-libgcc -static-libstdc++ -Isrc \
+    i686-w64-mingw32-g++ -shared -O2 -s -ffunction-sections -fdata-sections -Wl,--gc-sections -std=c++17 -Wall -Wextra $DBG -DGCIV_PAYLOAD_DLL -static -static-libgcc -static-libstdc++ -Isrc \
         src/client/payload_main.cpp \
         -o dist/client/GrandCoopIV.Client.dll \
         -lws2_32 -luser32

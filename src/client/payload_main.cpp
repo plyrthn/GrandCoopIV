@@ -130,6 +130,7 @@ public:
         }
         wasConnected_ = isConn;
 
+#ifdef GCIV_DEBUG
         // what do the engine network id natives return for peds in single player
         if (nowMs - dbgNetProbeMs_ >= 10000 && dbgNetProbeRounds_ < 6) {
             dbgNetProbeMs_ = nowMs;
@@ -143,11 +144,12 @@ public:
                 uint32_t id = 0xFFFFFFFFu;
                 iv::GetNetworkIdFromPed(h, &id);
                 bool tracked = id != 0xFFFFFFFFu && iv::IsDamageTrackerActiveOnNetworkId(id);
-                GCIV_LOG("[GCDBG] netid probe: ped=%d netId=%u damageTracker=%d", h, id, tracked ? 1 : 0);
+                GCIV_DBG("[GCDBG] netid probe: ped=%d netId=%u damageTracker=%d", h, id, tracked ? 1 : 0);
                 ++shown;
             }
-            GCIV_LOG("[GCDBG] netid probe round %d done, peds=%zu", dbgNetProbeRounds_, peds.size());
+            GCIV_DBG("[GCDBG] netid probe round %d done, peds=%zu", dbgNetProbeRounds_, peds.size());
         }
+#endif
 
         // Tick subsystems
         IVHooks::Instance().SetTickPhase("studio.Tick");

@@ -144,6 +144,13 @@ private:
 
 #define GCIV_LOG(...) ::gciv::Logger::Instance().Log(__VA_ARGS__)
 
+// debug builds (-DGCIV_DEBUG) log the [GCDBG] diagnostics and run the probes, release builds drop them
+#ifdef GCIV_DEBUG
+#define GCIV_DBG(...) GCIV_LOG(__VA_ARGS__)
+#else
+#define GCIV_DBG(...) do { } while (0)
+#endif
+
 #ifndef GCIV_PAYLOAD_DLL
 // ---------------------------------------------------------------------------
 // Safe PE pattern scanner across GTAIV.exe sections
@@ -833,7 +840,7 @@ private:
             auto cur = SetUnhandledExceptionFilter(&CrashFilterProc);
             if (cur != &CrashFilterProc) {
                 self.prevCrashFilter_ = cur;
-                GCIV_LOG("[GCDBG] crash filter had been replaced (now chained to 0x%08X), re-installed",
+                GCIV_DBG("[GCDBG] crash filter had been replaced (now chained to 0x%08X), re-installed",
                          static_cast<uint32_t>(reinterpret_cast<uintptr_t>(cur)));
             }
         }
