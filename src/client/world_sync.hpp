@@ -2,6 +2,7 @@
 
 #include "char_studio.hpp"
 #include "config.hpp"
+#include "interp.hpp"
 #include "iv_natives.hpp"
 #include "net_client.hpp"
 #include "../shared/protocol.hpp"
@@ -85,6 +86,28 @@ inline void QuatSlerp(float ax, float ay, float az, float aw,
 
 } // namespace Math
 
+inline Interp::Pose PoseOf(const SyncedVehicleData& d) {
+    Interp::Pose p;
+    p.px = d.posX; p.py = d.posY; p.pz = d.posZ;
+    p.vx = d.velX; p.vy = d.velY; p.vz = d.velZ;
+    p.qx = d.qx; p.qy = d.qy; p.qz = d.qz; p.qw = d.qw;
+    return p;
+}
+inline Interp::Pose PoseOf(const SyncedPedData& d) {
+    Interp::Pose p;
+    p.px = d.posX; p.py = d.posY; p.pz = d.posZ;
+    p.vx = d.velX; p.vy = d.velY; p.vz = d.velZ;
+    p.heading = d.heading;
+    return p;
+}
+inline Interp::Pose PoseOf(const PlayerStatePayload& d) {
+    Interp::Pose p;
+    p.px = d.posX; p.py = d.posY; p.pz = d.posZ;
+    p.vx = d.velX; p.vy = d.velY; p.vz = d.velZ;
+    p.heading = d.heading;
+    return p;
+}
+
 struct RemotePlayer {
     uint32_t           playerId = 0;
     std::string        username;
@@ -92,6 +115,7 @@ struct RemotePlayer {
     uint8_t            episode = 0;
 
     PlayerStatePayload state{};
+    Interp::PoseBuffer buf;
     bool               hasState = false;
     uint32_t           lastStateMs = 0;
 
@@ -108,6 +132,7 @@ struct RemotePlayer {
 struct SyncedVehicleEntry {
     uint32_t          netId = 0;
     SyncedVehicleData data{};
+    Interp::PoseBuffer buf;
     uint32_t          lastRecvMs = 0;
     iv::Vehicle       handle = 0;
     uint32_t          streamingModel = 0;
@@ -123,6 +148,7 @@ struct SyncedVehicleEntry {
 struct SyncedPedEntry {
     uint32_t      netId = 0;
     SyncedPedData data{};
+    Interp::PoseBuffer buf;
     uint32_t      lastRecvMs = 0;
     iv::Ped       handle = 0;
     uint32_t      streamingModel = 0;
@@ -234,6 +260,7 @@ public:
             rp.username = "Player " + std::to_string(ps.playerId);
         }
         rp.state       = ps;
+        rp.buf.Push(ps.timestampMs, nowMs, PoseOf(ps));
         rp.hasState    = true;
         rp.lastStateMs = nowMs;
         rp.episode     = ps.episode;
@@ -285,6 +312,7 @@ public:
                 entry.netId      = vd.netId;
                 entry.data       = vd;
                 entry.data.ownerPlayerId = senderId;
+                entry.buf.Push(batch.timestampMs, nowMs, PoseOf(vd));
                 entry.lastRecvMs = nowMs;
                 auto hit = hostVehNetToHandle_.find(vd.netId);
                 if (hit != hostVehNetToHandle_.end() && iv::DoesVehicleExist(hit->second)) {
@@ -301,6 +329,7 @@ public:
             auto& entry = partnerVehicles_[vd.netId];
             entry.netId      = vd.netId;
             entry.data       = vd;
+            entry.buf.Push(batch.timestampMs, nowMs, PoseOf(vd));
             entry.lastRecvMs = nowMs;
         }
     }
@@ -314,6 +343,7 @@ public:
             auto& entry = partnerPeds_[pd.netId];
             entry.netId      = pd.netId;
             entry.data       = pd;
+            entry.buf.Push(batch.timestampMs, nowMs, PoseOf(pd));
             entry.lastRecvMs = nowMs;
         }
     }
@@ -739,6 +769,9 @@ private:
                 float tx = rp.state.posX + rp.state.velX * extrap;
                 float ty = rp.state.posY + rp.state.velY * extrap;
                 float tz = rp.state.posZ + rp.state.velZ * extrap * 0.5f;
+                float th = rp.state.heading;
+                Interp::Pose sp;
+                if (rp.buf.Sample(nowMs, sp)) { tx = sp.px; ty = sp.py; tz = sp.pz; th = sp.heading; }
 
                 float cx = 0, cy = 0, cz = 0, ch = 0;
                 iv::GetCharCoordinates(rp.ped, &cx, &cy, &cz);
@@ -747,7 +780,7 @@ private:
 
                 if (d > 10.0f) {
                     iv::SetCharCoordinatesNoOffset(rp.ped, tx, ty, tz);
-                    iv::SetCharHeading(rp.ped, rp.state.heading);
+                    iv::SetCharHeading(rp.ped, th);
                 } else {
                     float alpha = 1.0f - std::exp(-14.0f * dt);
                     if (d > 0.03f) {
@@ -756,7 +789,7 @@ private:
                                                        Math::Lerp(cy, ty, alpha),
                                                        Math::Lerp(cz, tz, alpha));
                     }
-                    iv::SetCharHeading(rp.ped, Math::LerpAngleDeg(ch, rp.state.heading, alpha));
+                    iv::SetCharHeading(rp.ped, Math::LerpAngleDeg(ch, th, alpha));
                 }
 
                 // Ducking & combat/locomotion tasks (throttled to avoid animation reset)
@@ -1375,6 +1408,9 @@ private:
             float tx = e.data.posX + e.data.velX * leadT;
             float ty = e.data.posY + e.data.velY * leadT;
             float tz = e.data.posZ + e.data.velZ * leadT * 0.5f;
+            Interp::Pose sp;
+            const bool haveSp = e.buf.Sample(nowMs, sp);
+            if (haveSp) { tx = sp.px; ty = sp.py; tz = sp.pz; }
 
             float cx = 0, cy = 0, cz = 0;
             iv::GetCarCoordinates(e.handle, &cx, &cy, &cz);
@@ -1383,6 +1419,7 @@ private:
             float cqx = 0, cqy = 0, cqz = 0, cqw = 1.0f;
             iv::GetVehicleQuaternion(e.handle, &cqx, &cqy, &cqz, &cqw);
             float tqx = e.data.qx, tqy = e.data.qy, tqz = e.data.qz, tqw = e.data.qw;
+            if (haveSp) { tqx = sp.qx; tqy = sp.qy; tqz = sp.qz; tqw = sp.qw; }
             Math::QuatNormalize(tqx, tqy, tqz, tqw);
 
             if (dist > 14.0f) {
@@ -1605,22 +1642,25 @@ private:
                 if (iv::IsCharInAnyCar(e.handle)) {
                     iv::WarpCharFromCarToCoord(e.handle, e.data.posX, e.data.posY, e.data.posZ);
                 }
+                float tx = e.data.posX, ty = e.data.posY, tz = e.data.posZ, th = e.data.heading;
+                Interp::Pose sp;
+                if (e.buf.Sample(nowMs, sp)) { tx = sp.px; ty = sp.py; tz = sp.pz; th = sp.heading; }
                 float cx = 0, cy = 0, cz = 0, ch = 0;
                 iv::GetCharCoordinates(e.handle, &cx, &cy, &cz);
                 iv::GetCharHeading(e.handle, &ch);
-                float d = Math::Dist3D(cx, cy, cz, e.data.posX, e.data.posY, e.data.posZ);
+                float d = Math::Dist3D(cx, cy, cz, tx, ty, tz);
                 if (d > 8.0f) {
-                    iv::SetCharCoordinatesNoOffset(e.handle, e.data.posX, e.data.posY, e.data.posZ);
-                    iv::SetCharHeading(e.handle, e.data.heading);
+                    iv::SetCharCoordinatesNoOffset(e.handle, tx, ty, tz);
+                    iv::SetCharHeading(e.handle, th);
                 } else {
                     float a = 1.0f - std::exp(-12.0f * dt);
                     if (d > 0.04f) {
                         iv::SetCharCoordinatesNoOffset(e.handle,
-                                                       Math::Lerp(cx, e.data.posX, a),
-                                                       Math::Lerp(cy, e.data.posY, a),
-                                                       Math::Lerp(cz, e.data.posZ, a));
+                                                       Math::Lerp(cx, tx, a),
+                                                       Math::Lerp(cy, ty, a),
+                                                       Math::Lerp(cz, tz, a));
                     }
-                    iv::SetCharHeading(e.handle, Math::LerpAngleDeg(ch, e.data.heading, a));
+                    iv::SetCharHeading(e.handle, Math::LerpAngleDeg(ch, th, a));
                 }
 
                 if ((e.data.flags & NPF_SHOOTING) != 0 && (nowMs - e.lastTaskMs >= 300)) {
@@ -1634,6 +1674,9 @@ private:
     }
 
     void CheckPartnerVehicleDamage(iv::Ped localPed, NetClient& net) {
+        // ramming from inside a car is not reported: the host already sees our car as a synced vehicle and
+        // takes its own collision damage, so a report on top (with the 40 point minimum) stacked until the car blew up
+        const bool inCar = iv::IsCharInAnyCar(localPed);
         for (auto& kv : partnerVehicles_) {
             SyncedVehicleEntry& e = kv.second;
             if (!iv::DoesVehicleExist(e.handle)) continue;
@@ -1642,8 +1685,11 @@ private:
                 uint32_t curHp = 1000;
                 iv::GetCarHealth(e.handle, &curHp);
                 int delta = static_cast<int>(e.lastKnownHealth) - static_cast<int>(curHp);
-                if (delta < 25) delta = 40;
+                GCIV_DBG("[GCDBG] partner car net=%u damaged by local ped: inCar=%d hp=%u lastKnown=%u delta=%d%s",
+                         e.netId, inCar ? 1 : 0, curHp, e.lastKnownHealth, delta, inCar ? " (not reported)" : "");
                 e.lastKnownHealth = curHp;
+                if (inCar) continue;
+                if (delta < 25) delta = 40;
 
                 EntityDamagePayload dmg{};
                 dmg.attackerPlayerId = net.GetLocalPlayerId();
