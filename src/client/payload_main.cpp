@@ -158,6 +158,7 @@ public:
         // one-shot: force the engine's own network layer up in SP (config gated)
         IVHooks::Instance().SetTickPhase("net.Activate");
         netAct_.Tick(cfg_.enableNetworkLayer);
+        netAct_.Trace(cfg_.enableNetworkLayer);
 
         // Poll UDP network packets
         IVHooks::Instance().SetTickPhase("net.Poll");
