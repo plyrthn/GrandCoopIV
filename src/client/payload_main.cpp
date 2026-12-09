@@ -67,6 +67,9 @@ public:
         studio_.SetToastCallback(toastCb);
         world_.SetToastCallback(toastCb);
         ride_.SetToastCallback(toastCb);
+        world_.SetExplosionEchoCallback([this](float x, float y, float z, uint32_t t) {
+            ride_.MarkEchoedExplosion(x, y, z, t);
+        });
         hud_.SetOpenConnectMenuCallback([this]() {
             if (hostApi_.openLoaderConnectMenuFn) {
                 hostApi_.openLoaderConnectMenuFn();

@@ -21,6 +21,12 @@ public:
 
     void SetToastCallback(ToastFn fn) { toastFn_ = std::move(fn); }
 
+    // Called by WorldSync when it explodes a synced vehicle copy: the blast mirrors
+    // one already handled by explosion sync, so suppress the rebroadcast
+    void MarkEchoedExplosion(float x, float y, float z, uint32_t nowMs) {
+        echoedExplosions_.push_back({ x, y, z, nowMs });
+    }
+
     void Reset() {
         pendingWingmanSpawns_.clear();
         pendingSeat_.active = false;

@@ -172,8 +172,10 @@ struct SyncedPedEntry {
 class WorldSync {
 public:
     using ToastFn = std::function<void(const std::string&)>;
+    using ExplosionEchoFn = std::function<void(float x, float y, float z, uint32_t nowMs)>;
 
     void SetToastCallback(ToastFn fn) { toastFn_ = std::move(fn); }
+    void SetExplosionEchoCallback(ExplosionEchoFn fn) { explosionEchoFn_ = std::move(fn); }
 
     // true while any cutscene is on screen: our overlays (nametags, pill, toasts) stay hidden
     bool CutsceneUiHidden(uint32_t nowMs) {
@@ -1572,7 +1574,16 @@ private:
             }
             // the owner's car is the real one: mirror its health, and rebuild a copy that blew up on its own
             if ((e.data.flags & VF_DEAD) != 0) {
-                if (!iv::IsCarDead(e.handle)) iv::ExplodeCar(e.handle, true, false);
+                if (!iv::IsCarDead(e.handle)) {
+                    iv::ExplodeCar(e.handle, true, false);
+                    // this blast mirrors one we already got or will get: mark it so
+                    // TickExplosionSync does not rebroadcast it back to the owner
+                    if (explosionEchoFn_) {
+                        float ex = 0, ey = 0, ez = 0;
+                        iv::GetCarCoordinates(e.handle, &ex, &ey, &ez);
+                        explosionEchoFn_(ex, ey, ez, nowMs);
+                    }
+                }
             } else if (iv::IsCarDead(e.handle)) {
                 GCIV_DBG("[GCDBG] veh net=%u copy died locally but the owner's car is alive, rebuilding", e.netId);
                 iv::Vehicle dead = e.handle;
@@ -1977,6 +1988,7 @@ private:
     };
 
     ToastFn toastFn_;
+    ExplosionEchoFn explosionEchoFn_;
 
     std::unordered_map<uint32_t, RemotePlayer>       remotePlayers_;
     std::unordered_map<uint32_t, SyncedVehicleEntry> partnerVehicles_;
