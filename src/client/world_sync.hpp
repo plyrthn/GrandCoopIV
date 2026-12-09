@@ -1627,13 +1627,16 @@ private:
             }
 
             // Detect Partner damage dealt to this synced ped -> relay to Host!
-            if ((e.data.flags & NPF_DEAD) == 0 && !iv::IsCharDead(e.handle)) {
+            // the killing blow lands while the copy is already dead here, so it has to be checked for too
+            const bool localDead = iv::IsCharDead(e.handle);
+            if ((e.data.flags & NPF_DEAD) == 0 && (!localDead || e.lastKnownHealth > 0)) {
                 uint32_t curHp = 0;
                 iv::GetCharHealth(e.handle, &curHp);
                 bool hitByLocal = iv::HasCharBeenDamagedByChar(e.handle, localPed, false);
                 if (hitByLocal) {
                     iv::ClearCharLastDamageEntity(e.handle);
                     int delta = static_cast<int>(e.lastKnownHealth) - static_cast<int>(curHp);
+                    if (localDead) delta = std::max(delta, static_cast<int>(e.lastKnownHealth));
                     if (delta < 18) delta = 25;
                     EntityDamagePayload dmg{};
                     dmg.attackerPlayerId = net.GetLocalPlayerId();
@@ -1641,10 +1644,17 @@ private:
                     iv::GetCurrentCharWeapon(localPed, &dmg.weaponHash);
                     dmg.damage           = static_cast<int16_t>(std::min(delta, 500));
                     dmg.isVehicle        = 0;
-                    dmg.isHeadshot       = (curHp <= 100 || delta >= 100) ? 1 : 0;
+                    dmg.isHeadshot       = (localDead || curHp <= 100 || delta >= 100) ? 1 : 0;
                     net.SendReliable(MsgType::EntityDamage, dmg);
+                    GCIV_DBG("[GCDBG] ped net=%u damage relayed dmg=%d localDead=%d", e.netId, delta, localDead ? 1 : 0);
                 }
-                e.lastKnownHealth = curHp;
+                e.lastKnownHealth = localDead ? 0u : curHp;
+            }
+
+            // dead here but the host still has it alive: leave the corpse where it fell instead of dragging it along
+            if (localDead && (e.data.flags & NPF_DEAD) == 0) {
+                ++it;
+                continue;
             }
 
             // Apply authoritative dead / health state
