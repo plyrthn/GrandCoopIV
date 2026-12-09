@@ -5,6 +5,7 @@
 #include "interp.hpp"
 #include "iv_natives.hpp"
 #include "net_client.hpp"
+#include "ui_style.hpp"
 #include "../shared/protocol.hpp"
 
 #include <algorithm>
@@ -831,20 +832,10 @@ private:
         float h = 0.022f;
         uint8_t alpha = (dist > 55.0f) ? static_cast<uint8_t>(Math::Clamp((80.0f - dist) / 25.0f, 0.2f, 1.0f) * 210.0f) : 210;
 
-        iv::DrawRect(sx, sy, w, h, 0, 0, 0, static_cast<uint32_t>(alpha * 0.6f));
-        uint8_t ar = 140, ag = 140, ab = 140;
-        if (isHost) IVHooks::Instance().GetEpisodeAccent(ar, ag, ab);
-        iv::DrawRect(sx, sy + h * 0.5f - 0.0015f, w, 0.003f, ar, ag, ab, alpha);
-        iv::SetTextFont(0);
-        iv::SetTextScale(0.18f, 0.28f);
-        iv::SetTextProportional(true);
-        iv::SetTextCentre(true);
-        iv::SetTextRightJustify(false);
-        iv::SetTextWrap(0.0f, 1.0f);
-        iv::SetTextDropshadow(true, 0, 0, 0, alpha);
-        iv::SetTextColour(255, 255, 255, alpha);
-        iv::DisplayTextWithLiteralString(sx, sy - 0.009f, "STRING", label.c_str());
-        iv::SetTextCentre(false);
+        ui::Rect(sx - w * 0.5f, sy - h * 0.5f, w, h, 0, 0, 0, static_cast<uint8_t>(alpha * 0.6f));
+        const uint8_t plain[3] = { 140, 140, 140 };
+        ui::Rect(sx - w * 0.5f, sy + h * 0.5f - 0.003f, w, 0.003f, isHost ? ui::Theme().accent : plain, alpha);
+        ui::TextCentre(sx, sy - 0.009f, 0.18f, 0.28f, 255, 255, 255, alpha, label.c_str());
     }
 
     // --- HOST TICK ---

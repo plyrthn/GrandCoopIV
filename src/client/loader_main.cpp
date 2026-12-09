@@ -1,6 +1,7 @@
 #include "iv_hooks.hpp"
 #include "iv_natives.hpp"
 #include "config.hpp"
+#include "ui_style.hpp"
 #include "../shared/protocol.hpp"
 #include "../shared/loader_api.hpp"
 
@@ -142,18 +143,8 @@ public:
     }
 
 private:
-    struct ToastItem {
-        std::string text;
-        uint32_t    createdMs  = 0;
-        uint32_t    durationMs = 4500;
-    };
-
-    struct MenuRow {
-        std::string label;
-        std::string value;
-        bool        accent   = false;
-        bool        disabled = false;
-    };
+    using ToastItem = ui::Toast;
+    using MenuRow   = ui::Row;
 
     // --- LoaderHostApi Callbacks ---
     static void HostLogCallback(const char* msg) {
@@ -1088,39 +1079,6 @@ private:
         }
     }
 
-    void DrawRectTL(float x, float y, float w, float h, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
-        iv::DrawRect(x + w * 0.5f, y + h * 0.5f, w, h, r, g, b, a);
-    }
-
-    void DrawTextLeft(float x, float y, float sx, float sy,
-                      uint8_t r, uint8_t g, uint8_t b, uint8_t a, const char* text) {
-        iv::SetTextFont(0);
-        iv::SetTextScale(sx, sy);
-        iv::SetTextProportional(true);
-        iv::SetTextCentre(false);
-        iv::SetTextRightJustify(false);
-        iv::SetTextWrap(0.0f, 1.0f);
-        iv::SetTextDropshadow(true, 0, 0, 0, a);
-        iv::SetTextColour(r, g, b, a);
-        iv::DisplayTextWithLiteralString(x, y, "STRING", text);
-    }
-
-    void DrawTextRight(float rightX, float y, float sx, float sy,
-                       uint8_t r, uint8_t g, uint8_t b, uint8_t a, const char* text) {
-        iv::SetTextFont(0);
-        iv::SetTextScale(sx, sy);
-        iv::SetTextProportional(true);
-        iv::SetTextCentre(false);
-        iv::SetTextRightJustify(true);
-        iv::SetTextWrap(0.0f, rightX);
-        iv::SetTextDropshadow(true, 0, 0, 0, a);
-        iv::SetTextColour(r, g, b, a);
-        // Pass 0.0f as x so available wrap width is [0.0f..rightX] (avoiding forced space-wrapping)
-        iv::DisplayTextWithLiteralString(0.0f, y, "STRING", text);
-        iv::SetTextRightJustify(false);
-        iv::SetTextWrap(0.0f, 1.0f);
-    }
-
     void TickUI(uint32_t nowMs) {
         bool focused = IsGameWindowFocused();
 
@@ -1184,10 +1142,8 @@ private:
         const float panelX  = 0.04f;
         const float panelY  = 0.14f;
         const float panelW  = 0.35f;
-        const float headerH = 0.056f;
-        const float rowH    = 0.032f;
-        const float footerH = 0.026f;
-        const float noticeH = 0.024f;
+        const float headerH = ui::kHeaderH;
+        const float rowH    = ui::kRowH;
         const int   count   = static_cast<int>(rows.size());
         selectedIdx_ = std::clamp(selectedIdx_, 0, count - 1);
 
@@ -1232,56 +1188,17 @@ private:
             lastMouseY_ = my;
         }
 
-        // Outer frame + header
-        float totalH = headerH + count * rowH + footerH + noticeH;
-        const auto& th = IVHooks::Instance().GetEpisodeTheme();
-        DrawRectTL(panelX, panelY, panelW, totalH, 0, 0, 0, 180);
-        DrawRectTL(panelX, panelY, panelW, 0.003f, th.accent[0], th.accent[1], th.accent[2], 255);
-
-        std::string statusLine = ComputeLiveStatusLine();
-        uint8_t sr = th.text[0], sg = th.text[1], sb = th.text[2];
-        if (busy) {
-            sr = th.accent[0]; sg = th.accent[1]; sb = th.accent[2];
-        } else if (isLive) {
-            sr = th.select[0]; sg = th.select[1]; sb = th.select[2];
-        }
-        DrawTextLeft(panelX + 0.012f, panelY + 0.010f, 0.27f, 0.41f, th.title[0], th.title[1], th.title[2], 255, "GRAND COOP IV - CONNECT");
-        DrawTextLeft(panelX + 0.012f, panelY + 0.036f, 0.17f, 0.26f, sr, sg, sb, 240, statusLine.c_str());
-
-        // Rows
-        float ry = panelY + headerH;
-        for (int i = 0; i < count; ++i) {
-            bool sel = (i == selectedIdx_);
-            if (sel) {
-                DrawRectTL(panelX + 0.003f, ry + 0.002f, panelW - 0.006f, rowH - 0.004f, th.back[0], th.back[1], th.back[2], 200);
-            }
-
-            // selected row text takes the select colour, like the game's own menus
-            const uint8_t* rc = sel ? th.select : th.text;
-            uint8_t lr = rc[0], lg = rc[1], lb = rc[2];
-            if (rows[i].disabled) { lr = lg = lb = sel ? 170 : 100; }
-            else if (rows[i].accent && !sel) { lr = th.accent[0]; lg = th.accent[1]; lb = th.accent[2]; }
-
-            DrawTextLeft(panelX + 0.014f, ry + 0.006f, 0.21f, 0.32f, lr, lg, lb, 255, rows[i].label.c_str());
-            if (!rows[i].value.empty()) {
-                uint8_t vr = lr, vg = lg, vb = lb;
-                DrawTextRight(panelX + panelW - 0.012f, ry + 0.006f, 0.20f, 0.31f, vr, vg, vb, 255, rows[i].value.c_str());
-            }
-            ry += rowH;
-        }
-
-        // Controls footer
-        const char* hint = (editingField_ >= 0)
-            ? "Type value | ENTER: Save | ESC: Cancel"
-            : "UP/DOWN: Select | ENTER: Edit/Run | F9: Close";
-        DrawRectTL(panelX, ry, panelW, footerH, 0, 0, 0, 255);
-        DrawTextLeft(panelX + 0.012f, ry + 0.005f, 0.16f, 0.24f, th.text[0], th.text[1], th.text[2], 230, hint);
-        ry += footerH;
-
-        // Security trust notice
-        DrawRectTL(panelX, ry, panelW, noticeH, 0, 0, 0, 255);
-        DrawTextLeft(panelX + 0.012f, ry + 0.004f, 0.15f, 0.22f, th.text[0], th.text[1], th.text[2], 220,
-                     "Trusted servers only - server streams client updates");
+        ui::PanelSpec spec;
+        spec.title = "GRAND COOP IV - CONNECT";
+        spec.subtitle = ComputeLiveStatusLine();
+        const auto& th = ui::Theme();
+        if (busy) spec.subColor = th.accent;
+        else if (isLive) spec.subColor = th.select;
+        spec.footer = (editingField_ >= 0) ? "Type value | ENTER: Save | ESC: Cancel"
+                                           : "UP/DOWN: Select | ENTER: Edit/Run | F9: Close";
+        spec.notice = "Trusted servers only - server streams client updates";
+        spec.x = panelX; spec.y = panelY; spec.w = panelW;
+        ui::Panel(spec, rows, selectedIdx_);
 
         // Handle actions
         if (action == 10) {
@@ -1323,36 +1240,7 @@ private:
         }
     }
 
-    void DrawToasts(uint32_t nowMs) {
-        while (!toasts_.empty()) {
-            const auto& front = toasts_.front();
-            if (nowMs >= front.createdMs && (nowMs - front.createdMs >= front.durationMs)) {
-                toasts_.pop_front();
-            } else {
-                break;
-            }
-        }
-        if (toasts_.empty()) return;
-
-        float ty = 0.060f;
-        uint8_t ar = 255, ag = 255, ab = 255;
-        IVHooks::Instance().GetEpisodeAccent(ar, ag, ab);
-        for (const auto& t : toasts_) {
-            uint32_t age = (nowMs >= t.createdMs) ? (nowMs - t.createdMs) : 0;
-            uint8_t alpha = 230;
-            if (age > t.durationMs - 600) {
-                float rem = static_cast<float>(t.durationMs - age) / 600.0f;
-                alpha = static_cast<uint8_t>(ClampF(rem, 0.0f, 1.0f) * 230.0f);
-            }
-            // plain translucent black box and white text, like the game's own help text
-            float w = ClampF(0.020f + static_cast<float>(t.text.size()) * 0.0062f, 0.16f, 0.50f);
-            float x = 0.98f - w;
-            DrawRectTL(x, ty, w, 0.034f, 0, 0, 0, static_cast<uint8_t>(alpha * 0.6f));
-            DrawRectTL(x, ty + 0.031f, w, 0.003f, ar, ag, ab, alpha);
-            DrawTextLeft(x + 0.008f, ty + 0.0055f, 0.20f, 0.30f, 255, 255, 255, alpha, t.text.c_str());
-            ty += 0.038f;
-        }
-    }
+    void DrawToasts(uint32_t nowMs) { ui::ToastStack(toasts_, nowMs); }
 
     void BeginTextEdit(int fieldIdx, const std::string& initial) {
         editingField_ = fieldIdx;

@@ -5,6 +5,7 @@
 #include "iv_natives.hpp"
 #include "net_client.hpp"
 #include "partner_ride.hpp"
+#include "ui_style.hpp"
 #include "world_sync.hpp"
 
 #include <algorithm>
@@ -127,18 +128,8 @@ public:
     }
 
 private:
-    struct ToastItem {
-        std::string text;
-        uint32_t    createdMs = 0;
-        uint32_t    durationMs = 4200;
-    };
-
-    struct MenuRow {
-        std::string label;
-        std::string value;
-        bool        accent   = false;
-        bool        disabled = false;
-    };
+    using ToastItem = ui::Toast;
+    using MenuRow   = ui::Row;
 
     bool IsGameWindowFocused() const {
         HWND fg = GetForegroundWindow();
@@ -195,62 +186,13 @@ private:
         }
     }
 
-    // --- Drawing Primitives (Top-Left Rects + Clean Native Text) ---
-    void DrawRectTL(float x, float y, float w, float h, uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
-        iv::DrawRect(x + w * 0.5f, y + h * 0.5f, w, h, r, g, b, a);
-    }
-
-    void DrawTextLeft(float x, float y, float sx, float sy,
-                      uint8_t r, uint8_t g, uint8_t b, uint8_t a, const char* text) {
-        iv::SetTextFont(0);
-        iv::SetTextScale(sx, sy);
-        iv::SetTextProportional(true);
-        iv::SetTextCentre(false);
-        iv::SetTextRightJustify(false);
-        iv::SetTextWrap(0.0f, 1.0f);
-        iv::SetTextDropshadow(true, 0, 0, 0, a);
-        iv::SetTextColour(r, g, b, a);
-        iv::DisplayTextWithLiteralString(x, y, "STRING", text);
-    }
-
-    void DrawTextCentre(float cx, float y, float sx, float sy,
-                        uint8_t r, uint8_t g, uint8_t b, uint8_t a, const char* text) {
-        iv::SetTextFont(0);
-        iv::SetTextScale(sx, sy);
-        iv::SetTextProportional(true);
-        iv::SetTextCentre(true);
-        iv::SetTextRightJustify(false);
-        iv::SetTextWrap(0.0f, 1.0f);
-        iv::SetTextDropshadow(true, 0, 0, 0, a);
-        iv::SetTextColour(r, g, b, a);
-        iv::DisplayTextWithLiteralString(cx, y, "STRING", text);
-        iv::SetTextCentre(false);
-    }
-
-    void DrawTextRight(float rightX, float y, float sx, float sy,
-                       uint8_t r, uint8_t g, uint8_t b, uint8_t a, const char* text) {
-        iv::SetTextFont(0);
-        iv::SetTextScale(sx, sy);
-        iv::SetTextProportional(true);
-        iv::SetTextCentre(false);
-        iv::SetTextRightJustify(true);
-        iv::SetTextWrap(0.0f, rightX);
-        iv::SetTextDropshadow(true, 0, 0, 0, a);
-        iv::SetTextColour(r, g, b, a);
-        // Pass 0.0f as x so available wrap width is [0.0f..rightX] (avoiding forced space-wrapping)
-        iv::DisplayTextWithLiteralString(0.0f, y, "STRING", text);
-        iv::SetTextRightJustify(false);
-        iv::SetTextWrap(0.0f, 1.0f);
-    }
-
     // Generic panel renderer with keyboard & mouse hover/click interaction
     // Returns: action (0=none, 1=enter/click, -1=left, +1=right, 2=close)
     int DrawPanelAndNavigate(bool focused, const char* title, const std::string& subtitle,
                              const std::vector<MenuRow>& rows, const char* footerHint,
                              float panelX, float panelY, float panelW) {
-        const float headerH = 0.056f;
-        const float rowH    = 0.032f;
-        const float footerH = 0.028f;
+        const float headerH = ui::kHeaderH;
+        const float rowH    = ui::kRowH;
         const int   count   = static_cast<int>(rows.size());
         if (count <= 0) return 0;
         selectedIdx_ = std::clamp(selectedIdx_, 0, count - 1);
@@ -298,40 +240,12 @@ private:
             lastMouseY_ = my;
         }
 
-        // Draw outer panel background + amber header bar
-        float totalH = headerH + count * rowH + footerH;
-        const auto& th = IVHooks::Instance().GetEpisodeTheme();
-        DrawRectTL(panelX, panelY, panelW, totalH, 0, 0, 0, 180);
-        DrawRectTL(panelX, panelY, panelW, 0.003f, th.accent[0], th.accent[1], th.accent[2], 255);
-
-        DrawTextLeft(panelX + 0.012f, panelY + 0.010f, 0.28f, 0.42f, th.title[0], th.title[1], th.title[2], 255, title);
-        DrawTextLeft(panelX + 0.012f, panelY + 0.036f, 0.17f, 0.26f, th.text[0], th.text[1], th.text[2], 230, subtitle.c_str());
-
-        // Rows
-        float ry = panelY + headerH;
-        for (int i = 0; i < count; ++i) {
-            bool sel = (i == selectedIdx_);
-            if (sel) {
-                DrawRectTL(panelX + 0.003f, ry + 0.002f, panelW - 0.006f, rowH - 0.004f, th.back[0], th.back[1], th.back[2], 200);
-            }
-
-            // selected row text takes the select colour, like the game's own menus
-            const uint8_t* rc = sel ? th.select : th.text;
-            uint8_t lr = rc[0], lg = rc[1], lb = rc[2];
-            if (rows[i].disabled) { lr = lg = lb = sel ? 170 : 100; }
-            else if (rows[i].accent && !sel) { lr = th.accent[0]; lg = th.accent[1]; lb = th.accent[2]; }
-
-            DrawTextLeft(panelX + 0.014f, ry + 0.006f, 0.21f, 0.32f, lr, lg, lb, 255, rows[i].label.c_str());
-            if (!rows[i].value.empty()) {
-                uint8_t vr = lr, vg = lg, vb = lb;
-                DrawTextRight(panelX + panelW - 0.012f, ry + 0.006f, 0.20f, 0.31f, vr, vg, vb, 255, rows[i].value.c_str());
-            }
-            ry += rowH;
-        }
-
-        // Footer bar
-        DrawRectTL(panelX, ry, panelW, footerH, 0, 0, 0, 255);
-        DrawTextLeft(panelX + 0.012f, ry + 0.006f, 0.16f, 0.24f, th.text[0], th.text[1], th.text[2], 230, footerHint);
+        ui::PanelSpec spec;
+        spec.title = title;
+        spec.subtitle = subtitle;
+        spec.footer = footerHint;
+        spec.x = panelX; spec.y = panelY; spec.w = panelW;
+        ui::Panel(spec, rows, selectedIdx_);
 
         return action;
     }
@@ -603,21 +517,19 @@ private:
 
         uint8_t ar = 255, ag = 255, ab = 255;
         IVHooks::Instance().GetEpisodeAccent(ar, ag, ab);
-        DrawRectTL(pillX, pillY, pillW, pillH, 0, 0, 0, 150);
+        ui::Strip(pillX, pillY, pillW, pillH, 230);
         if (isHost) {
-            DrawRectTL(pillX, pillY, pillW, 0.003f, ar, ag, ab, 255);
             unsigned playerCount = static_cast<unsigned>(world.GetRemotePlayers().size() + 1);
             char line[128] = {};
             std::snprintf(line, sizeof(line), "HOST  |  %u %s  |  %ums  |  [F7] Menu",
                           playerCount,
                           playerCount == 1 ? "Player" : "Players",
                           static_cast<unsigned>(net.GetPingMs()));
-            DrawTextCentre(0.5f, pillY + 0.007f, 0.19f, 0.29f, 255, 255, 255, 255, line);
+            ui::TextCentre(0.5f, pillY + 0.007f, 0.19f, 0.29f, 255, 255, 255, 255, line);
             return;
         }
 
         // Partner pill: Host HP/Armor mini-bars + Mission Hint + [F8] Ride
-        DrawRectTL(pillX, pillY, pillW, 0.003f, ar, ag, ab, 255);
 
         const RemotePlayer* host = world.GetHostRemotePlayer();
         int hpPct = 100, armPct = 0;
@@ -639,55 +551,25 @@ private:
             hint = hbuf;
         }
 
-        DrawTextLeft(pillX + 0.010f, pillY + 0.007f, 0.18f, 0.27f, 255, 255, 255, 255, hostName.c_str());
+        ui::TextLeft(pillX + 0.010f, pillY + 0.007f, 0.18f, 0.27f, 255, 255, 255, 255, hostName.c_str());
 
         // Host HP bar (green) & Armor bar (cyan)
         float barX = pillX + 0.082f;
         float barW = 0.068f;
-        DrawRectTL(barX, pillY + 0.009f, barW, 0.006f, 40, 46, 58, 220);
-        DrawRectTL(barX, pillY + 0.009f, barW * (hpPct / 100.0f), 0.006f, 74, 222, 128, 245);
-        DrawRectTL(barX, pillY + 0.018f, barW, 0.005f, 40, 46, 58, 220);
-        DrawRectTL(barX, pillY + 0.018f, barW * (armPct / 100.0f), 0.005f, 56, 189, 248, 245);
+        ui::Rect(barX, pillY + 0.009f, barW, 0.006f, 40, 46, 58, 220);
+        ui::Rect(barX, pillY + 0.009f, barW * (hpPct / 100.0f), 0.006f, 74, 222, 128, 245);
+        ui::Rect(barX, pillY + 0.018f, barW, 0.005f, 40, 46, 58, 220);
+        ui::Rect(barX, pillY + 0.018f, barW * (armPct / 100.0f), 0.005f, 56, 189, 248, 245);
 
         char mid[96] = {};
         std::snprintf(mid, sizeof(mid), "%s  |  %ums", hint.c_str(), static_cast<unsigned>(net.GetPingMs()));
-        DrawTextLeft(barX + barW + 0.012f, pillY + 0.007f, 0.17f, 0.27f, 232, 238, 246, 245, mid);
+        ui::TextLeft(barX + barW + 0.012f, pillY + 0.007f, 0.17f, 0.27f, 232, 238, 246, 245, mid);
 
-        DrawTextRight(pillX + pillW - 0.010f, pillY + 0.007f, 0.17f, 0.27f, ar, ag, ab, 255, "[F8] Ride");
+        ui::TextRight(pillX + pillW - 0.010f, pillY + 0.007f, 0.17f, 0.27f, ar, ag, ab, 255, "[F8] Ride");
     }
 
     // --- Toast Notification Stack ---
-    void DrawToasts(uint32_t nowMs) {
-        while (!toasts_.empty()) {
-            const auto& front = toasts_.front();
-            // Guard against unsigned wraparound when toast was created later in the same tick
-            if (nowMs >= front.createdMs && (nowMs - front.createdMs >= front.durationMs)) {
-                toasts_.pop_front();
-            } else {
-                break;
-            }
-        }
-        if (toasts_.empty()) return;
-
-        float ty = 0.060f;
-        uint8_t ar = 255, ag = 255, ab = 255;
-        IVHooks::Instance().GetEpisodeAccent(ar, ag, ab);
-        for (const auto& t : toasts_) {
-            uint32_t age = (nowMs >= t.createdMs) ? (nowMs - t.createdMs) : 0;
-            uint8_t alpha = 230;
-            if (age > t.durationMs - 600) {
-                float rem = static_cast<float>(t.durationMs - age) / 600.0f;
-                alpha = static_cast<uint8_t>(Math::Clamp(rem, 0.0f, 1.0f) * 230.0f);
-            }
-            // plain translucent black box and white text, like the game's own help text
-            float w = Math::Clamp(0.020f + static_cast<float>(t.text.size()) * 0.0062f, 0.16f, 0.48f);
-            float x = 0.98f - w;
-            DrawRectTL(x, ty, w, 0.034f, 0, 0, 0, static_cast<uint8_t>(alpha * 0.6f));
-            DrawRectTL(x, ty + 0.031f, w, 0.003f, ar, ag, ab, alpha);
-            DrawTextLeft(x + 0.008f, ty + 0.0055f, 0.20f, 0.30f, 255, 255, 255, alpha, t.text.c_str());
-            ty += 0.038f;
-        }
-    }
+    void DrawToasts(uint32_t nowMs) { ui::ToastStack(toasts_, nowMs); }
 
 #ifndef GCIV_PAYLOAD_DLL
     // --- Inline Text Field Editing (F9 Connect Menu) ---
