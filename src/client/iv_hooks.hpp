@@ -480,7 +480,8 @@ public:
             return false;
         }
         uint8_t* fn = reinterpret_cast<uint8_t*>(hits[0]);
-        for (size_t i = kLen; i < kLen + 4; ++i) {
+        constexpr size_t kPatchLen = kLen + 8;
+        for (size_t i = kLen; i < kPatchLen; ++i) {
             if (fn[i] != 0xCC) {
                 GCIV_LOG("Null entity guard: no padding after ResetWaterStatus at 0x%08X; not patched",
                          static_cast<uint32_t>(hits[0]));
@@ -488,23 +489,37 @@ public:
             }
         }
 
-        uint8_t patch[kLen + 4];
-        patch[0] = 0x85; patch[1] = 0xC9;              // test ecx, ecx
-        patch[2] = 0x74; patch[3] = kLen - 1;          // jz -> the ret below
-        memcpy(patch + 4, fn, kLen - 1);               // original body without its ret
-        patch[kLen + 3] = 0xC3;
+        // test ecx,ecx ; jz tail ; original body without its ret ; tail: jmp NullEntityGuardHit (which returns to our caller)
+        uint8_t patch[kPatchLen];
+        patch[0] = 0x85; patch[1] = 0xC9;
+        patch[2] = 0x74; patch[3] = kLen - 1;
+        memcpy(patch + 4, fn, kLen - 1);
+        patch[kLen + 3] = 0xE9;
+        int32_t rel = static_cast<int32_t>(reinterpret_cast<intptr_t>(&NullEntityGuardHit) -
+                                           reinterpret_cast<intptr_t>(fn + kLen + 3 + 5));
+        memcpy(patch + kLen + 4, &rel, 4);
 
         DWORD oldProt = 0;
-        if (!VirtualProtect(fn, kLen + 4, PAGE_EXECUTE_READWRITE, &oldProt)) {
+        if (!VirtualProtect(fn, kPatchLen, PAGE_EXECUTE_READWRITE, &oldProt)) {
             GCIV_LOG("Null entity guard: VirtualProtect failed (err=%lu)", GetLastError());
             return false;
         }
         memcpy(fn, patch, sizeof(patch));
         DWORD dummy = 0;
-        VirtualProtect(fn, kLen + 4, oldProt, &dummy);
+        VirtualProtect(fn, kPatchLen, oldProt, &dummy);
         FlushInstructionCache(GetCurrentProcess(), fn, sizeof(patch));
         GCIV_LOG("Null entity guard installed at 0x%08X (ResetWaterStatus)", static_cast<uint32_t>(hits[0]));
         return true;
+    }
+
+    static void __cdecl NullEntityGuardHit() {
+        static volatile LONG hits = 0;
+        LONG n = InterlockedIncrement(&hits);
+        if (n <= 25 || n % 100 == 0) {
+            auto& self = Instance();
+            GCIV_LOG("Null entity guard: skipped ResetWaterStatus on a null entity (hit %ld, caller=0x%08X, phase='%s', lastNative=0x%08X)",
+                     n, reinterpret_cast<uint32_t>(__builtin_return_address(0)), self.GetTickPhase(), self.lastNativeHash_);
+        }
     }
 
     void InstallCrashLogger() {
