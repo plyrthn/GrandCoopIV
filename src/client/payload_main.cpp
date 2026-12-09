@@ -57,6 +57,9 @@ public:
             hostApi_.pushToastFn) {
             hud_.SetToastForward([this](const std::string& msg) { hostApi_.pushToastFn(msg.c_str()); });
         }
+        if (hostApi_.structSize >= offsetof(gciv::LoaderHostApi, uiHiddenPtr) + sizeof(hostApi_.uiHiddenPtr)) {
+            hud_.SetUiHiddenOut(hostApi_.uiHiddenPtr);
+        }
         auto toastCb = [this](const std::string& msg) {
             hud_.PushToast(msg);
         };

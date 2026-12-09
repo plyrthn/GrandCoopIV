@@ -31,6 +31,8 @@ public:
     void SetOpenConnectMenuCallback(OpenConnectMenuFn fn) { openConnectMenuFn_ = std::move(fn); }
     bool IsMenuOpen() const { return activeMenu_ != ActiveMenu::None; }
 
+    void SetUiHiddenOut(volatile uint8_t* p) { uiHiddenOut_ = p; }
+
     // when set, toasts go to the loader's stack so there is only one on screen
     void SetToastForward(std::function<void(const std::string&)> fn) { toastForward_ = std::move(fn); }
 
@@ -102,7 +104,9 @@ public:
         }
 
         // 3. Draw Partner Top HUD Pill
-        if (cfg.partnerHud && net.IsConnected()) {
+        bool cutsceneHidden = world.CutsceneUiHidden(nowMs);
+        if (uiHiddenOut_) *uiHiddenOut_ = cutsceneHidden ? 1 : 0;
+        if (cfg.partnerHud && net.IsConnected() && !cutsceneHidden) {
             DrawTopHudPill(net, world);
         }
 
@@ -119,7 +123,7 @@ public:
         }
 
         // 5. Draw Toast Notification Queue
-        DrawToasts(nowMs);
+        if (!cutsceneHidden) DrawToasts(nowMs);
     }
 
 private:
@@ -773,6 +777,7 @@ private:
 
     std::deque<ToastItem> toasts_;
     std::function<void(const std::string&)> toastForward_;
+    volatile uint8_t* uiHiddenOut_ = nullptr;
     OpenConnectMenuFn     openConnectMenuFn_;
 };
 

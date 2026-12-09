@@ -130,6 +130,7 @@ struct SyncedPedEntry {
     uint32_t      lastWeapon = 0;
     uint32_t      lastKnownHealth = 200;
     uint32_t      lastTaskMs = 0;
+    uint32_t      dbgLastLogMs = 0;
 };
 
 class WorldSync {
@@ -137,6 +138,22 @@ public:
     using ToastFn = std::function<void(const std::string&)>;
 
     void SetToastCallback(ToastFn fn) { toastFn_ = std::move(fn); }
+
+    // true while any cutscene is on screen: our overlays (nametags, pill, toasts) stay hidden
+    bool CutsceneUiHidden(uint32_t nowMs) {
+        if (nowMs != cutsceneUiCheckMs_) {
+            cutsceneUiCheckMs_ = nowMs;
+            std::string name = IVHooks::Instance().GetCurrentCutsceneName();
+            bool h = partnerInCutscene_ || hostCutsceneActive_ ||
+                     (!name.empty() && iv::HasCutsceneLoaded() && !iv::HasCutsceneFinished());
+            if (h != cutsceneUiHidden_) {
+                cutsceneUiHidden_ = h;
+                GCIV_LOG("[GCDBG] cutscene UI %s (name='%s' partnerIn=%d hostActive=%d)",
+                         h ? "hidden" : "shown", name.c_str(), partnerInCutscene_ ? 1 : 0, hostCutsceneActive_ ? 1 : 0);
+            }
+        }
+        return cutsceneUiHidden_;
+    }
 
     void ResetAll() {
         CleanupRemotePlayers();
@@ -303,6 +320,9 @@ public:
 
     void OnBulletShot(const BulletShotPayload& bs, uint32_t localId) {
         if (bs.shooterPlayerId == localId) return;
+        if (++dbgBulletsRecv_ <= 20 || dbgBulletsRecv_ % 50 == 0) {
+            GCIV_LOG("[GCDBG] remote bullet #%u from player %u fired locally", dbgBulletsRecv_, bs.shooterPlayerId);
+        }
         iv::FireSingleBullet(bs.fromX, bs.fromY, bs.fromZ, bs.toX, bs.toY, bs.toZ, 1);
     }
 
@@ -344,9 +364,17 @@ public:
             std::memcpy(nameBuf, ce.cutsceneName, 48);
             if (nameBuf[0] == '\0') return;
             GCIV_LOG("WorldSync: Starting synced cutscene '%s'", nameBuf);
+            GCIV_LOG("[GCDBG] cutscene start: partnerIn=%d loaded=%d finished=%d curName='%s'",
+                     partnerInCutscene_ ? 1 : 0, iv::HasCutsceneLoaded() ? 1 : 0, iv::HasCutsceneFinished() ? 1 : 0,
+                     IVHooks::Instance().GetCurrentCutsceneName().c_str());
+            IVHooks::Instance().SetTickPhase("cutscene.MakeSafe");
             iv::MakePlayerSafeForCutscene(iv::GetPlayerId());
+            IVHooks::Instance().SetTickPhase("cutscene.Init");
             iv::InitCutscene(nameBuf);
+            IVHooks::Instance().SetTickPhase("cutscene.Start");
             iv::StartCutsceneNow(nameBuf);
+            IVHooks::Instance().SetTickPhase("world.Tick");
+            GCIV_LOG("[GCDBG] cutscene start returned ok '%s'", nameBuf);
             partnerInCutscene_ = true;
             Notify(std::string("Cutscene synced: ") + nameBuf);
         } else {
@@ -740,6 +768,7 @@ private:
                 if (nowMs - rp.lastTaskMs >= 200) {
                     rp.lastTaskMs = nowMs;
                     if ((rp.state.flags & PF_SHOOTING) != 0) {
+                        ++dbgRemoteShootTasks_;
                         iv::TaskShootAtCoord(rp.ped, rp.state.aimX, rp.state.aimY, rp.state.aimZ, 300, 3);
                     } else if ((rp.state.flags & PF_AIMING) != 0) {
                         iv::TaskAimGunAtCoord(rp.ped, rp.state.aimX, rp.state.aimY, rp.state.aimZ, 350);
@@ -754,7 +783,7 @@ private:
             float px = 0, py = 0, pz = 0;
             iv::GetCharCoordinates(rp.ped, &px, &py, &pz);
             float distToLocal = Math::Dist3D(lx, ly, lz, px, py, pz);
-            if (distToLocal < 80.0f && distToLocal > 0.4f) {
+            if (distToLocal < 80.0f && distToLocal > 0.4f && !CutsceneUiHidden(nowMs)) {
                 float sx = 0, sy = 0;
                 if (iv::WorldToScreen(px, py, pz + 1.15f, sx, sy)) {
                     DrawFloatingNametag(sx, sy, rp.username, rp.isHost, distToLocal);
@@ -1156,6 +1185,20 @@ private:
 
     // --- PARTNER TICK ---
     void TickPartner(uint32_t nowMs, float dt, iv::Ped localPed, NetClient& net, const ClientConfig& cfg) {
+        if (nowMs - dbgLastSummaryMs_ >= 5000) {
+            dbgLastSummaryMs_ = nowMs;
+            int inVehFlag = 0, noCar = 0, alive = 0;
+            for (const auto& kv : partnerPeds_) {
+                const auto& pe = kv.second;
+                if (iv::DoesCharExist(pe.handle)) ++alive;
+                if ((pe.data.flags & NPF_IN_VEHICLE) != 0 && pe.data.vehNetId != 0) {
+                    ++inVehFlag;
+                    if (!iv::DoesVehicleExist(GetLocalVehicleByNetId(pe.data.vehNetId, false))) ++noCar;
+                }
+            }
+            GCIV_LOG("[GCDBG] partner sync: peds=%zu alive=%d inVehFlag=%d noLocalCar=%d vehicles=%zu bulletsRecv=%u remoteShootTasks=%u",
+                     partnerPeds_.size(), alive, inVehFlag, noCar, partnerVehicles_.size(), dbgBulletsRecv_, dbgRemoteShootTasks_);
+        }
         // 1. Clean World: zero ambient density + safe pruning of un-synced ambient entities
         if (cfg.cleanWorld) {
             iv::SetCarDensityMultiplier(0.0f);
@@ -1536,14 +1579,24 @@ private:
 
             // Vehicle seat or on-foot interpolation
             bool inVeh = false;
-            if ((e.data.flags & NPF_IN_VEHICLE) != 0 && e.data.vehNetId != 0) {
+            bool dbgWantsVeh = (e.data.flags & NPF_IN_VEHICLE) != 0 && e.data.vehNetId != 0;
+            if (dbgWantsVeh) {
                 iv::Vehicle v = GetLocalVehicleByNetId(e.data.vehNetId, false);
                 if (iv::DoesVehicleExist(v)) {
                     inVeh = true;
                     if (!iv::IsCharInCar(e.handle, v)) {
                         if (e.data.seatIndex < 0) iv::WarpCharIntoCar(e.handle, v);
                         else iv::WarpCharIntoCarAsPassenger(e.handle, v, static_cast<uint32_t>(e.data.seatIndex));
+                        if (!iv::IsCharInCar(e.handle, v) && nowMs - e.dbgLastLogMs >= 2000) {
+                            e.dbgLastLogMs = nowMs;
+                            GCIV_LOG("[GCDBG] ped net=%u failed to seat in veh net=%u (seat=%d)",
+                                     e.netId, e.data.vehNetId, static_cast<int>(e.data.seatIndex));
+                        }
                     }
+                } else if (nowMs - e.dbgLastLogMs >= 2000) {
+                    e.dbgLastLogMs = nowMs;
+                    GCIV_LOG("[GCDBG] ped net=%u flagged in-vehicle but veh net=%u has no local car yet (seat=%d), placing on foot",
+                             e.netId, e.data.vehNetId, static_cast<int>(e.data.seatIndex));
                 }
             }
 
@@ -1742,6 +1795,11 @@ private:
     bool              hostCutsceneActive_ = false;
     std::string       hostCutsceneName_;
     bool              partnerInCutscene_  = false;
+    bool              cutsceneUiHidden_   = false;
+    uint32_t          cutsceneUiCheckMs_  = 0;
+    uint32_t          dbgLastSummaryMs_   = 0;
+    uint32_t          dbgBulletsRecv_     = 0;
+    uint32_t          dbgRemoteShootTasks_ = 0;
     FadeRegroupState  fadeRegroup_{};
 
     uint32_t lastPlayerSendMs_     = 0;

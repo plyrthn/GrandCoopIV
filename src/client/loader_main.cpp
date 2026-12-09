@@ -776,6 +776,7 @@ private:
 
     void UnloadPayload(bool callFreeLibrary) {
         if (!hPayload_) return;
+        uiHidden_ = 0;
         GCIV_LOG("Loader: Unloading payload (%s)...", loadedDllPath_.c_str());
         if (pShutdown_) {
             pShutdown_();
@@ -850,6 +851,7 @@ private:
         api.setLastNativeHashFn     = &LoaderApp::HostSetLastNativeHashCallback;
         api.setTickPhaseFn          = &LoaderApp::HostSetTickPhaseCallback;
         api.pushToastFn             = &LoaderApp::HostPushToastCallback;
+        api.uiHiddenPtr             = &uiHidden_;
 
         IVHooks::Instance().SetPayloadBase(reinterpret_cast<uintptr_t>(hNew));
         if (!fnInit(&api)) {
@@ -1022,7 +1024,7 @@ private:
             ReleaseControlsIfNeeded();
         }
 
-        DrawToasts(nowMs);
+        if (!uiHidden_) DrawToasts(nowMs);
     }
 
     std::string ComputeLiveStatusLine() const {
@@ -1360,6 +1362,7 @@ private:
     int                   editingField_     = -1;
     std::string           editBuf_;
     std::deque<ToastItem> toasts_;
+    volatile uint8_t      uiHidden_ = 0;
 };
 
 static DWORD WINAPI InitThreadProc(LPVOID param) {

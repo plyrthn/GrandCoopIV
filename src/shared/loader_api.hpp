@@ -38,6 +38,7 @@ struct LoaderHostApi {
     void (*setLastNativeHashFn)(uint32_t hash);
     void (*setTickPhaseFn)(const char* phase);
     void (*pushToastFn)(const char* text); // loader owns the one toast stack
+    volatile uint8_t* uiHiddenPtr;          // payload sets 1 while a cutscene is on screen so the loader hides toasts
 };
 
 // Exported C entry points implemented by GrandCoopIV.Client.dll

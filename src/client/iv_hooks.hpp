@@ -816,6 +816,16 @@ private:
 
     static void __cdecl GameProcessTrampoline() {
         auto& self = Instance();
+        // other plugins (crash reporters) replace the unhandled-exception filter after us, which would
+        // stop both the CRASH log and frame recovery from ever running: take it back every frame
+        {
+            auto cur = SetUnhandledExceptionFilter(&CrashFilterProc);
+            if (cur != &CrashFilterProc) {
+                self.prevCrashFilter_ = cur;
+                GCIV_LOG("[GCDBG] crash filter had been replaced (now chained to 0x%08X), re-installed",
+                         static_cast<uint32_t>(reinterpret_cast<uintptr_t>(cur)));
+            }
+        }
         if (self.origGameProcess_) {
             self.RunGuarded(self.origGameProcess_);
         }
