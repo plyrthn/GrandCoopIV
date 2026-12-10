@@ -25,6 +25,10 @@ public:
         if (done_) {
             PollSession();
             SuppressWanted();
+            if (!lateDumped_ && activatedAt_ && GetTickCount() - activatedAt_ > 120000) {
+                lateDumped_ = true;
+                DumpExeImage("plugins/GrandCoopIV_exe_late.bin");
+            }
             ProbeNewEntities();
             return true;
         }
@@ -167,14 +171,14 @@ private:
 
     // One-off debug dump of the unpacked exe image next to the log so the packed functions can be
     // read offline in r2. Offsets are image-relative, unreadable pages are zero filled.
-    void DumpExeImage() {
+    void DumpExeImage(const char* file = "plugins/GrandCoopIV_exe.bin") {
 #ifdef GCIV_DEBUG
         char path[MAX_PATH];
         if (!GetModuleFileNameA(nullptr, path, MAX_PATH)) return;
         char* slash = strrchr(path, '/');
         if (!slash) slash = strrchr(path, 0x5C);
         if (!slash) return;
-        strcpy(slash + 1, "plugins/GrandCoopIV_exe.bin");
+        strcpy(slash + 1, file);
         if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) return;
         const uint8_t* base = reinterpret_cast<const uint8_t*>(GetModuleHandleA(nullptr));
         const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
@@ -360,6 +364,7 @@ private:
     Probe    probe_ = Probe::Idle;
     uint32_t probeAt_ = 0;
     uint32_t baseWanted_ = 0;
+    bool     lateDumped_ = false;
     iv::Ped  probePed_ = 0;
     iv::Vehicle probeVeh_ = 0;
     enum class Stage { Idle, Hosting, Starting, Finished };
