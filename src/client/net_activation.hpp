@@ -25,7 +25,7 @@ public:
         if (done_) {
             PollSession();
             SuppressWanted();
-            if (!lateDumped_ && activatedAt_ && GetTickCount() - activatedAt_ > 120000) {
+            if (!lateDumped_ && activatedAt_ && GetTickCount() - activatedAt_ > 30000) {
                 lateDumped_ = true;
                 DumpExeImage("plugins/GrandCoopIV_exe_late.bin");
             }
@@ -202,7 +202,23 @@ private:
     // session starts (seen in the NNFLOW trace). Drop anything above the pre-activation level for
     // the first 15s so the player isn't wanted on join.
     void SuppressWanted() {
-        if (activatedAt_ == 0 || GetTickCount() - activatedAt_ > 15000) return;
+        if (activatedAt_ == 0) return;
+        const uint32_t age = GetTickCount() - activatedAt_;
+        // the stars came back about once a second after every clear, so also cap the max level
+        // for a while, then hand the default (6) back and watch whether they return
+        if (age <= 25000) {
+            if (!maxWantedCapped_) {
+                iv::Call<void>(0x5D622498u, 0);
+                maxWantedCapped_ = true;
+                GCIV_LOG("NetActivation: max wanted level capped to 0");
+            }
+        } else if (maxWantedCapped_) {
+            iv::Call<void>(0x5D622498u, 6);
+            maxWantedCapped_ = false;
+            GCIV_LOG("NetActivation: max wanted level restored to 6");
+            return;
+        }
+        if (age > 25000) return;
         uint32_t w = 0;
         iv::StoreWantedLevel(iv::GetPlayerId(), &w);
         if (w <= baseWanted_) return;
@@ -211,7 +227,7 @@ private:
             iv::AlterWantedLevelNoDrop(iv::GetPlayerId(), baseWanted_);
             iv::ApplyWantedLevelChangeNow(iv::GetPlayerId());
         }
-        GCIV_LOG("NetActivation: wanted %u -> %u cleared at t+%ums", w, baseWanted_, GetTickCount() - activatedAt_);
+        GCIV_LOG("NetActivation: wanted %u -> %u cleared at t+%ums", w, baseWanted_, age);
     }
 
     // 0x48D7B0 is a tiny getter, `mov ax,[ecx+0xC]; ret`, that the engine calls with a null `this` when
@@ -365,6 +381,7 @@ private:
     uint32_t probeAt_ = 0;
     uint32_t baseWanted_ = 0;
     bool     lateDumped_ = false;
+    bool     maxWantedCapped_ = false;
     iv::Ped  probePed_ = 0;
     iv::Vehicle probeVeh_ = 0;
     enum class Stage { Idle, Hosting, Starting, Finished };
