@@ -46,7 +46,11 @@ public:
         // several dwords off the script arg block, and gameMode tracked the value passed (15),
         // so it may be a game type rather than a player count. hostSucceeded came back 0 in SP.
         GCIV_DBG("NNFLOW calling NETWORK_HOST_GAME ped=%d loadscreen=%d", ped, IVHooks::Instance().IsLoadscreenShown() ? 1 : 0);
-        iv::Call<void>(0x5BEA05E2u, 15);
+        // the PC handler (0xBD8630) reads six script args: (int, bool, int, int, int, int).
+        // the old single-arg call left the other five as stale values. Meanings past the first
+        // are still unconfirmed, so this is a best guess (mode, flag, 2 slots).
+        DumpHostCode();
+        iv::Call<void>(0x5BEA05E2u, 15, 1, 2, 0, 0, 0);
         GCIV_DBG("NNFLOW NETWORK_HOST_GAME returned");
         bool ok = iv::Call<bool>(0x1CA77E94u);
         GCIV_LOG("NetActivation: NETWORK_HOST_GAME(15) hostSucceeded=%d", ok ? 1 : 0);
@@ -151,6 +155,21 @@ private:
         newSessionType_ = *reinterpret_cast<volatile uint32_t* const*>(b + 1);
         needRestart_    = *reinterpret_cast<volatile uint8_t* const*>(c + 1);
         sessionOk_ = true;
+    }
+
+    // On disk the host implementation (0x47A670 and the fn it ends in) is packed, so dump it
+    // as it is in memory and read it offline with r2.
+    void DumpHostCode() {
+#ifdef GCIV_DEBUG
+        const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+        const uint32_t vas[] = { 0x47A670u, 0x47A740u };
+        for (uint32_t va : vas) {
+            const uint8_t* p = reinterpret_cast<const uint8_t*>(base + (va - 0x400000));
+            char line[0x200 * 2 + 1];
+            for (int i = 0; i < 0x200; ++i) std::snprintf(line + i * 2, 3, "%02x", p[i]);
+            GCIV_DBG("HOSTCODE va=0x%X %s", va, line);
+        }
+#endif
     }
 
     void LogSession(const char* stage) {

@@ -1129,13 +1129,13 @@ private:
         bool canDisconn = (busy || hPayload_ != nullptr);
 
         std::vector<MenuRow> rows = {
+            { "Connect / Update",   isLive ? "[ONLINE]" : (busy ? "[...]" : "[ENTER]"), true, busy },
+            { "Disconnect",         canDisconn ? "[ENTER]" : "Offline",   false, !canDisconn },
+            { "Auto-Connect",       cfg_.autoConnect ? "ON" : "OFF",      false, false },
+            { "Force Check Update", busy ? "[...]" : "[ENTER]",           false, busy },
             { "Server IP / Host",   ipDisp,                               false, busy },
             { "Server Port",        portDisp,                             false, busy },
             { "Username",           userDisp,                             false, busy },
-            { "Auto-Connect",       cfg_.autoConnect ? "ON" : "OFF",      false, false },
-            { "Connect / Update",   isLive ? "[ONLINE]" : (busy ? "[...]" : "[ENTER]"), true, busy },
-            { "Disconnect",         canDisconn ? "[ENTER]" : "Offline",   false, !canDisconn },
-            { "Force Check Update", busy ? "[...]" : "[ENTER]",           false, busy },
             { "Close Menu",         "[F9 / ESC]",                         false, false },
         };
 
@@ -1203,19 +1203,12 @@ private:
         // Handle actions
         if (action == 10) {
             switch (selectedIdx_) {
-                case 0: if (!busy) BeginTextEdit(0, cfg_.serverIp); break;
-                case 1: if (!busy) BeginTextEdit(1, std::to_string(cfg_.serverPort)); break;
-                case 2: if (!busy) BeginTextEdit(2, cfg_.username); break;
-                case 3:
-                    cfg_.autoConnect = !cfg_.autoConnect;
-                    SaveNetworkSettingsToIni();
-                    break;
-                case 4:
+                case 0:
                     if (!busy) {
                         BeginConnectOrUpdate(false, false, 0);
                     }
                     break;
-                case 5:
+                case 1:
                     if (canDisconn) {
                         AbortDownload();
                         UnloadPayload(true);
@@ -1223,18 +1216,25 @@ private:
                         PushToast("Disconnected from server.");
                     }
                     break;
-                case 6:
+                case 2:
+                    cfg_.autoConnect = !cfg_.autoConnect;
+                    SaveNetworkSettingsToIni();
+                    break;
+                case 3:
                     if (!busy) {
                         BeginConnectOrUpdate(false, true, 0);
                     }
                     break;
+                case 4: if (!busy) BeginTextEdit(0, cfg_.serverIp); break;
+                case 5: if (!busy) BeginTextEdit(1, std::to_string(cfg_.serverPort)); break;
+                case 6: if (!busy) BeginTextEdit(2, cfg_.username); break;
                 case 7:
                     CloseMenu();
                     break;
                 default:
                     break;
             }
-        } else if ((action == -1 || action == 1) && selectedIdx_ == 3) {
+        } else if ((action == -1 || action == 1) && selectedIdx_ == 2) {
             cfg_.autoConnect = !cfg_.autoConnect;
             SaveNetworkSettingsToIni();
         }
