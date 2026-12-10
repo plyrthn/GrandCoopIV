@@ -52,6 +52,7 @@ public:
         // The host is async: poll NETWORK_HOST_GAME_PENDING / _SUCCEEDED over the next ticks.
         DumpHostCode();
         PatchNullNetObjGetter();
+        DumpExeImage();
         const int episode = static_cast<int>(iv::GetCurrentEpisode());
         iv::Call<void>(0x5BEA05E2u, 16, 0, 2, 0, episode, 0);
         GCIV_DBG("NNFLOW NETWORK_HOST_GAME returned");
@@ -160,6 +161,35 @@ private:
         newSessionType_ = *reinterpret_cast<volatile uint32_t* const*>(b + 1);
         needRestart_    = *reinterpret_cast<volatile uint8_t* const*>(c + 1);
         sessionOk_ = true;
+    }
+
+    // One-off debug dump of the unpacked exe image next to the log so the packed functions can be
+    // read offline in r2. Offsets are image-relative, unreadable pages are zero filled.
+    void DumpExeImage() {
+#ifdef GCIV_DEBUG
+        char path[MAX_PATH];
+        if (!GetModuleFileNameA(nullptr, path, MAX_PATH)) return;
+        char* slash = strrchr(path, '/');
+        if (!slash) slash = strrchr(path, 0x5C);
+        if (!slash) return;
+        strcpy(slash + 1, "plugins/GrandCoopIV_exe.bin");
+        if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) return;
+        const uint8_t* base = reinterpret_cast<const uint8_t*>(GetModuleHandleA(nullptr));
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + dos->e_lfanew);
+        const size_t size = nt->OptionalHeader.SizeOfImage;
+        FILE* f = fopen(path, "wb");
+        if (!f) return;
+        static uint8_t zeros[4096];
+        for (size_t off = 0; off < size; off += 4096) {
+            MEMORY_BASIC_INFORMATION mbi;
+            const bool ok = VirtualQuery(base + off, &mbi, sizeof(mbi)) && mbi.State == MEM_COMMIT &&
+                            !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD));
+            fwrite(ok ? base + off : zeros, 1, 4096, f);
+        }
+        fclose(f);
+        GCIV_LOG("NetActivation: exe image dumped (%zu bytes, base=0x%08X)", size, static_cast<uint32_t>(reinterpret_cast<uintptr_t>(base)));
+#endif
     }
 
     // 0x48D7B0 is a tiny getter, `mov ax,[ecx+0xC]; ret`, that the engine calls with a null `this` when
