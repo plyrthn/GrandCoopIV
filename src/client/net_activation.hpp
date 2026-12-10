@@ -33,7 +33,9 @@ public:
         if (!iv::DoesCharExist(ped)) return false;
         if (IVHooks::Instance().IsLoadscreenShown()) return false;
 
+        ResolveSession();
         LogState("baseline");
+        LogSession("baseline");
 
         // LAN session flag. LAN mode keeps it off the internet; the mod's own co-op runs
         // over separate UDP, so this only initialises the engine-side components.
@@ -50,6 +52,7 @@ public:
         GCIV_LOG("NetActivation: NETWORK_HOST_GAME(15) hostSucceeded=%d", ok ? 1 : 0);
 
         LogState("after NETWORK_HOST_GAME");
+        LogSession("right after host call");
 
         // does the local ped get a network id now? SP entities were netId 0 before this.
         uint32_t netId = 0xFFFFFFFFu;
@@ -57,8 +60,27 @@ public:
         GCIV_LOG("NetActivation: local ped=%d netId=%u (was 0/none in SP)", ped, netId);
 
         activatedAt_ = GetTickCount();
+        ResolveSession();
+        LogSession("after host");
         done_ = true;
         return true;
+    }
+
+    // Call every tick. NETWORK_HOST_GAME in SP makes the engine request a session restart
+    // (CGameLogic::RestartSession at 0x942B20 stores the new session type and sets the
+    // need-restart flag), which reloads into a fresh game. Drop that request while the window
+    // is open so the SP world stays; the data is just three globals, no code is patched.
+    void GuardRestart(bool enabled) {
+        if (!enabled || !done_ || activatedAt_ == 0 || !sessionOk_) return;
+        const uint32_t now = GetTickCount();
+        if (now - activatedAt_ > 30000) return;
+        if (*needRestart_) {
+            GCIV_LOG("NetActivation: restart requested (type %u -> %u), cleared at t+%ums",
+                     *sessionType_, *newSessionType_, now - activatedAt_);
+            *needRestart_ = 0;
+            *newSessionType_ = *sessionType_;
+            ++cleared_;
+        }
     }
 
     bool Done() const { return done_; }
@@ -86,6 +108,7 @@ public:
         cur.faded = iv::IsScreenFadedOut();
         cur.ped = ped;
         cur.exists = exists;
+        if (sessionOk_) { cur.sType = *sessionType_; cur.nType = *newSessionType_; cur.need = *needRestart_; }
         cur.x = x; cur.y = y; cur.z = z;
 
         const float dx = cur.x - last_.x, dy = cur.y - last_.y;
@@ -93,11 +116,12 @@ public:
         const bool changed = !haveLast_ || cur.running != last_.running || cur.session != last_.session ||
                              cur.started != last_.started || cur.gameMode != last_.gameMode ||
                              cur.loading != last_.loading || cur.faded != last_.faded ||
-                             cur.ped != last_.ped || cur.exists != last_.exists;
+                             cur.ped != last_.ped || cur.exists != last_.exists ||
+                             cur.sType != last_.sType || cur.nType != last_.nType || cur.need != last_.need;
         if (changed || jumped) {
-            GCIV_DBG("NNFLOW t+%ums running=%d session=%d started=%d mode=%d loading=%d faded=%d ped=%d exists=%d pos=(%.1f,%.1f,%.1f)%s",
+            GCIV_DBG("NNFLOW t+%ums running=%d session=%d started=%d mode=%d loading=%d faded=%d ped=%d exists=%d pos=(%.1f,%.1f,%.1f) sess=%u new=%u need=%u cleared=%u%s",
                      now - activatedAt_, cur.running, cur.session, cur.started, cur.gameMode, cur.loading, cur.faded,
-                     cur.ped, cur.exists, cur.x, cur.y, cur.z,
+                     cur.ped, cur.exists, cur.x, cur.y, cur.z, cur.sType, cur.nType, cur.need, cleared_,
                      jumped ? " JUMP" : (haveLast_ && cur.ped != last_.ped ? " PED-CHANGED" : ""));
         }
         last_ = cur;
@@ -108,6 +132,33 @@ public:
     }
 
 private:
+    // 1.2.0.59 CGameLogic globals, read from the accessors' own operands so ASLR and relocs are
+    // already applied: GetCurrentSessionType 0x942720, GetNewSessionType 0x942730,
+    // NeedToRestartSession 0x9428A0 (VAs at the exe's 0x400000 preferred base).
+    void ResolveSession() {
+        if (sessionResolved_) return;
+        sessionResolved_ = true;
+        const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+        auto at = [&](uintptr_t va) { return reinterpret_cast<const uint8_t*>(base + (va - 0x400000)); };
+        const uint8_t* a = at(0x942720);
+        const uint8_t* b = at(0x942730);
+        const uint8_t* c = at(0x9428A0);
+        if (a[0] != 0xA1 || b[0] != 0xA1 || c[0] != 0xA0) {
+            GCIV_LOG("NetActivation: session globals not found (exe layout differs), restart guard off");
+            return;
+        }
+        sessionType_    = *reinterpret_cast<volatile uint32_t* const*>(a + 1);
+        newSessionType_ = *reinterpret_cast<volatile uint32_t* const*>(b + 1);
+        needRestart_    = *reinterpret_cast<volatile uint8_t* const*>(c + 1);
+        sessionOk_ = true;
+    }
+
+    void LogSession(const char* stage) {
+        if (!sessionOk_) return;
+        GCIV_LOG("NetActivation: %s sessionType=%u newSessionType=%u needRestart=%u",
+                 stage, *sessionType_, *newSessionType_, static_cast<unsigned>(*needRestart_));
+    }
+
     void LogState(const char* stage) {
         GCIV_LOG("NetActivation: %s running=%d session=%d started=%d gameMode=%d",
                  stage,
@@ -122,8 +173,15 @@ private:
         int gameMode = -1;
         iv::Ped ped = 0;
         float x = 0, y = 0, z = 0;
+        uint32_t sType = 0, nType = 0, need = 0;
     };
 
+    volatile uint32_t* sessionType_ = nullptr;
+    volatile uint32_t* newSessionType_ = nullptr;
+    volatile uint8_t*  needRestart_ = nullptr;
+    bool     sessionResolved_ = false;
+    bool     sessionOk_ = false;
+    uint32_t cleared_ = 0;
     bool     done_ = false;
     uint32_t activatedAt_ = 0;
     uint32_t lastTrace_ = 0;
