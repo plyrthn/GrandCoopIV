@@ -24,6 +24,7 @@ public:
     bool Tick(bool enabled) {
         if (done_) {
             PollSession();
+            ProbeNewEntities();
             return true;
         }
         if (!enabled) {
@@ -50,6 +51,7 @@ public:
         // same shape as hostGameE1 in the GTA Connected / IV-Network docs. Mode 16 is Free Mode.
         // The host is async: poll NETWORK_HOST_GAME_PENDING / _SUCCEEDED over the next ticks.
         DumpHostCode();
+        PatchNullNetObjGetter();
         const int episode = static_cast<int>(iv::GetCurrentEpisode());
         iv::Call<void>(0x5BEA05E2u, 16, 0, 2, 0, episode, 0);
         GCIV_DBG("NNFLOW NETWORK_HOST_GAME returned");
@@ -160,6 +162,81 @@ private:
         sessionOk_ = true;
     }
 
+    // 0x48D7B0 is a tiny getter, `mov ax,[ecx+0xC]; ret`, that the engine calls with a null `this` when
+    // a ped has no network object (crashed after shooting a cop, read of 0xC). Rewrite it in place
+    // (the 16 byte slot is int3 padded) to return 0xFFFF for a null this.
+    void PatchNullNetObjGetter() {
+        const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+        uint8_t* fn = reinterpret_cast<uint8_t*>(base + (0x48D7B0u - 0x400000u));
+        static const uint8_t orig[] = { 0x66, 0x8B, 0x41, 0x0C, 0xC3 };
+        static const uint8_t patch[] = { 0x85, 0xC9, 0x75, 0x05, 0x66, 0xB8, 0xFF, 0xFF, 0xC3,
+                                         0x66, 0x8B, 0x41, 0x0C, 0xC3 };
+        if (memcmp(fn, patch, sizeof(patch)) == 0) return;
+        bool padOk = true;
+        for (size_t i = sizeof(orig); i < 16; ++i) if (fn[i] != 0xCC) padOk = false;
+        if (memcmp(fn, orig, sizeof(orig)) != 0 || !padOk) {
+            GCIV_LOG("NetActivation: net object getter at 0x48D7B0 does not match, not patched");
+            return;
+        }
+        DWORD oldProt = 0;
+        if (!VirtualProtect(fn, 16, PAGE_EXECUTE_READWRITE, &oldProt)) return;
+        memcpy(fn, patch, sizeof(patch));
+        DWORD dummy = 0;
+        VirtualProtect(fn, 16, oldProt, &dummy);
+        FlushInstructionCache(GetCurrentProcess(), fn, 16);
+        GCIV_LOG("NetActivation: null guard installed on net object getter 0x48D7B0");
+    }
+
+    // Debug probe: once the session is up, spawn a ped and a car and log whether they get engine
+    // netIds (everything that existed before the session reads 0).
+    void ProbeNewEntities() {
+#ifdef GCIV_DEBUG
+        if (probe_ == Probe::Done || stage_ != Stage::Finished) return;
+        const uint32_t now = GetTickCount();
+        if (probe_ == Probe::Idle) {
+            probeAt_ = now;
+            probe_ = Probe::Wait;
+            return;
+        }
+        if (probe_ == Probe::Wait) {
+            if (now - probeAt_ < 3000) return;
+            iv::RequestModel(iv::Models::MultiplayerMale());
+            iv::RequestModel(iv::Models::DefaultFallbackCar());
+            probeAt_ = now;
+            probe_ = Probe::Load;
+            return;
+        }
+        if (probe_ == Probe::Load) {
+            const bool ready = iv::HasModelLoaded(iv::Models::MultiplayerMale()) &&
+                               iv::HasModelLoaded(iv::Models::DefaultFallbackCar());
+            if (!ready && now - probeAt_ < 8000) return;
+            if (!ready) { GCIV_LOG("NetActivation: probe models did not load"); probe_ = Probe::Done; return; }
+            float x, y, z;
+            iv::GetOffsetFromCharInWorldCoords(iv::GetLocalPlayerPed(), 4.0f, 4.0f, 0.5f, &x, &y, &z);
+            iv::CreateChar(4, iv::Models::MultiplayerMale(), x, y, z, &probePed_, true);
+            iv::CreateCar(iv::Models::DefaultFallbackCar(), x + 6.0f, y, z, &probeVeh_, true);
+            LogProbeIds("spawned");
+            probeAt_ = now;
+            probe_ = Probe::Check;
+            return;
+        }
+        if (probe_ == Probe::Check) {
+            if (now - probeAt_ < 1500) return;
+            LogProbeIds("+1.5s");
+            iv::DeleteChar(&probePed_);
+            iv::DeleteCar(&probeVeh_);
+            probe_ = Probe::Done;
+        }
+#endif
+    }
+
+    void LogProbeIds(const char* when) {
+        uint32_t pedId = 0xFFFFFFFFu, vehId = 0xFFFFFFFFu;
+        iv::GetNetworkIdFromPed(probePed_, &pedId);
+        iv::Call<void>(0x1BC70617u, probeVeh_, &vehId);
+        GCIV_LOG("NetActivation: probe %s ped=%d netId=%u veh=%d netId=%u", when, probePed_, pedId, probeVeh_, vehId);
+    }
+
     // On disk the host implementation (0x47A670 and the fn it ends in) is packed, so dump it
     // as it is in memory and read it offline with r2.
     void DumpHostCode() {
@@ -231,6 +308,11 @@ private:
     bool     sessionResolved_ = false;
     bool     sessionOk_ = false;
     uint32_t cleared_ = 0;
+    enum class Probe { Idle, Wait, Load, Check, Done };
+    Probe    probe_ = Probe::Idle;
+    uint32_t probeAt_ = 0;
+    iv::Ped  probePed_ = 0;
+    iv::Vehicle probeVeh_ = 0;
     enum class Stage { Idle, Hosting, Starting, Finished };
     Stage    stage_ = Stage::Idle;
     uint32_t stageAt_ = 0;
