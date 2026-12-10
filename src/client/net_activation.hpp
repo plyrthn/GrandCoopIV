@@ -22,7 +22,10 @@ class NetActivation {
 public:
     // Call every tick. Returns true once the activation sequence has run (or was skipped).
     bool Tick(bool enabled) {
-        if (done_) return true;
+        if (done_) {
+            PollSession();
+            return true;
+        }
         if (!enabled) {
             done_ = true;
             return true;
@@ -42,18 +45,17 @@ public:
         iv::Call<void>(0x6FDA43A3u, true);
         LogState("after NETWORK_SET_LAN_SESSION(true)");
 
-        // host a session. The arg's meaning is unconfirmed: the PC handler (0xBD8630) reads
-        // several dwords off the script arg block, and gameMode tracked the value passed (15),
-        // so it may be a game type rather than a player count. hostSucceeded came back 0 in SP.
         GCIV_DBG("NNFLOW calling NETWORK_HOST_GAME ped=%d loadscreen=%d", ped, IVHooks::Instance().IsLoadscreenShown() ? 1 : 0);
-        // the PC handler (0xBD8630) reads six script args: (int, bool, int, int, int, int).
-        // the old single-arg call left the other five as stale values. Meanings past the first
-        // are still unconfirmed, so this is a best guess (mode, flag, 2 slots).
+        // PC handler (0xBD8630) reads six args: (gameMode, ranked, slots, private, episode, maxTeams),
+        // same shape as hostGameE1 in the GTA Connected / IV-Network docs. Mode 16 is Free Mode.
+        // The host is async: poll NETWORK_HOST_GAME_PENDING / _SUCCEEDED over the next ticks.
         DumpHostCode();
-        iv::Call<void>(0x5BEA05E2u, 15, 1, 2, 0, 0, 0);
+        const int episode = static_cast<int>(iv::GetCurrentEpisode());
+        iv::Call<void>(0x5BEA05E2u, 16, 0, 2, 0, episode, 0);
         GCIV_DBG("NNFLOW NETWORK_HOST_GAME returned");
-        bool ok = iv::Call<bool>(0x1CA77E94u);
-        GCIV_LOG("NetActivation: NETWORK_HOST_GAME(15) hostSucceeded=%d", ok ? 1 : 0);
+        stage_ = Stage::Hosting;
+        stageAt_ = GetTickCount();
+        GCIV_LOG("NetActivation: NETWORK_HOST_GAME(16,0,2,0,%d,0) issued", episode);
 
         LogState("after NETWORK_HOST_GAME");
         LogSession("right after host call");
@@ -172,6 +174,33 @@ private:
 #endif
     }
 
+    // host and start are async natives: *_PENDING stays true while the request runs.
+    void PollSession() {
+        if (stage_ == Stage::Idle || stage_ == Stage::Finished) return;
+        const uint32_t now = GetTickCount();
+        const bool starting = (stage_ == Stage::Starting);
+        const bool pending = iv::Call<bool>(starting ? 0x7F853FF4u : 0x391E4575u);
+        if (pending) {
+            if (now - stageAt_ > 15000) {
+                GCIV_LOG("NetActivation: %s still pending after 15s, giving up", starting ? "start session" : "host");
+                stage_ = Stage::Finished;
+            }
+            return;
+        }
+        const bool ok = iv::Call<bool>(starting ? 0x5873667Bu : 0x1CA77E94u);
+        GCIV_LOG("NetActivation: %s finished at t+%ums succeeded=%d", starting ? "start session" : "host",
+                 now - stageAt_, ok ? 1 : 0);
+        LogState(starting ? "after start session" : "after host");
+        if (!starting && ok) {
+            iv::Call<bool>(0x58802CE5u);
+            stage_ = Stage::Starting;
+            stageAt_ = now;
+            GCIV_LOG("NetActivation: NETWORK_START_SESSION issued");
+        } else {
+            stage_ = Stage::Finished;
+        }
+    }
+
     void LogSession(const char* stage) {
         if (!sessionOk_) return;
         GCIV_LOG("NetActivation: %s sessionType=%u newSessionType=%u needRestart=%u",
@@ -201,6 +230,9 @@ private:
     bool     sessionResolved_ = false;
     bool     sessionOk_ = false;
     uint32_t cleared_ = 0;
+    enum class Stage { Idle, Hosting, Starting, Finished };
+    Stage    stage_ = Stage::Idle;
+    uint32_t stageAt_ = 0;
     bool     done_ = false;
     uint32_t activatedAt_ = 0;
     uint32_t lastTrace_ = 0;
