@@ -313,7 +313,7 @@ private:
         *reinterpret_cast<int32_t*>(tramp + 11) = static_cast<int32_t>((fn + 10) - (tramp + 15));
         gcWantedTramp = tramp;
         gcWantedBase = base;
-        gcLogWantedFn = &GcLogWanted;
+        gcLogWantedFn = reinterpret_cast<void*>(&GcLogWanted);
         DWORD oldProt = 0;
         if (!VirtualProtect(fn, 16, PAGE_EXECUTE_READWRITE, &oldProt)) return;
         fn[0] = 0xE9;
