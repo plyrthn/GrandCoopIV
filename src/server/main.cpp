@@ -690,7 +690,7 @@ public:
                 }
             }
 
-            flushBundles();
+            flushBundlesIfDue(nowMs());
             tick(nowMs());
         }
 
@@ -744,6 +744,7 @@ private:
     std::vector<uint8_t> payloadBytes_;
     uint64_t payloadHash_ = 0;
     uint32_t payloadTotalChunks_ = 0;
+    uint64_t lastBundleFlushMs_ = 0;
     uint64_t lastPayloadCheckMs_ = 0;
 
     // loader ASI hosted next to the payload so clients can replace their own copy (no live push, applies on next launch)
@@ -1037,7 +1038,17 @@ private:
         client.outBundleCount = 0;
     }
 
-    void flushBundles() {
+    // relays leave on a fixed 20 ms cadence so messages from several senders share datagrams
+    static constexpr uint64_t BUNDLE_FLUSH_MS = 20;
+
+    bool hasPendingBundles() const {
+        for (const auto& kv : clients_) if (kv.second.outBundleLen > 0) return true;
+        return false;
+    }
+
+    void flushBundlesIfDue(uint64_t now) {
+        if (now - lastBundleFlushMs_ < BUNDLE_FLUSH_MS) return;
+        lastBundleFlushMs_ = now;
         for (auto& kv : clients_) flushBundle(kv.second);
     }
 
@@ -1262,6 +1273,9 @@ private:
                 break;
             case gciv::MsgType::PlayerState:
                 handlePlayerState(client, payload, payloadLen);
+                break;
+            case gciv::MsgType::PlayerStateQ:
+                handlePlayerStateQ(client, payload, payloadLen);
                 break;
             case gciv::MsgType::WorldState:
                 handleWorldState(client, payload, payloadLen);
@@ -1507,6 +1521,18 @@ private:
         for (auto& kv : clients_) {
             if (kv.first == client.id) continue;
             queueGameplay(kv.second, gciv::MsgType::PlayerState, client.id, &st, sizeof(st));
+        }
+    }
+
+    void handlePlayerStateQ(ClientSession& client, const uint8_t* payload, size_t payloadLen) {
+        if (payloadLen < sizeof(gciv::PlayerStateQPayload)) return;
+        gciv::PlayerStateQPayload q{};
+        std::memcpy(&q, payload, sizeof(q));
+        size_t want = sizeof(q) + ((q.flags & gciv::QF_HAS_IDS) ? gciv::PLAYER_Q_IDS_BYTES : 0);
+        if (payloadLen < want) return;
+        for (auto& kv : clients_) {
+            if (kv.first == client.id) continue;
+            queueGameplay(kv.second, gciv::MsgType::PlayerStateQ, client.id, payload, want);
         }
     }
 
@@ -1905,6 +1931,7 @@ private:
     // time until tick() has something to do: payload file check, a heartbeat timeout or a reliable resend
     uint64_t msUntilNextTick(uint64_t now) const {
         uint64_t due = lastPayloadCheckMs_ + PAYLOAD_WATCH_INTERVAL_MS;
+        if (hasPendingBundles()) due = std::min(due, lastBundleFlushMs_ + BUNDLE_FLUSH_MS);
         for (const auto& kv : clients_) {
             const ClientSession& client = kv.second;
             due = std::min(due, client.lastSeenMs + HEARTBEAT_TIMEOUT_MS);

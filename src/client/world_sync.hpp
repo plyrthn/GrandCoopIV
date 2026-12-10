@@ -138,6 +138,8 @@ struct RemotePlayer {
     uint32_t           dbgLastHeadingMs = 0;
     ext::PlayerPoseRing poses;
     bool               lastCollisionRelaxed = false;
+    bool               locoMoving = false;
+    uint8_t            locoMode = 0;
 };
 
 struct SyncedVehicleEntry {
@@ -273,6 +275,35 @@ public:
     }
 
     // --- Incoming Gameplay Packets ---
+    void OnPlayerStateQ(const uint8_t* data, size_t len, uint32_t senderId, uint32_t localId, uint32_t nowMs) {
+        if (len < sizeof(PlayerStateQPayload) || senderId == 0 || senderId == localId) return;
+        PlayerStateQPayload q{};
+        std::memcpy(&q, data, sizeof(q));
+        const bool hasIds = (q.flags & QF_HAS_IDS) != 0;
+        if (hasIds && len < sizeof(q) + PLAYER_Q_IDS_BYTES) return;
+        auto it = remotePlayers_.find(senderId);
+        const bool known = it != remotePlayers_.end() && it->second.hasState;
+        if (!known && !hasIds) return;   // need the model and weapon before the first state
+        PlayerStatePayload ps{};
+        ps.playerId = senderId;
+        ps.timestampMs = q.timestampMs;
+        if (hasIds) {
+            std::memcpy(&ps.modelHash, data + sizeof(q), 4);
+            std::memcpy(&ps.weaponHash, data + sizeof(q) + 4, 4);
+        } else {
+            ps.modelHash = it->second.state.modelHash;
+            ps.weaponHash = it->second.state.weaponHash;
+        }
+        ps.flags = q.flags & 0x7FFFu;
+        ps.posX = q.posX; ps.posY = q.posY; ps.posZ = q.posZ;
+        ps.velX = q.velX * 0.01f; ps.velY = q.velY * 0.01f; ps.velZ = q.velZ * 0.01f;
+        ps.heading = DequantHeading(q.heading);
+        ps.aimX = q.posX + q.aimX * 0.01f; ps.aimY = q.posY + q.aimY * 0.01f; ps.aimZ = q.posZ + q.aimZ * 0.01f;
+        ps.health = q.health; ps.armor = q.armor;
+        ps.vehNetId = q.vehNetId; ps.seatIndex = q.seatIndex; ps.episode = q.episode;
+        OnPlayerState(ps, localId, nowMs);
+    }
+
     void OnPlayerState(const PlayerStatePayload& ps, uint32_t localId, uint32_t nowMs) {
         if (ps.playerId == 0 || ps.playerId == localId) return;
         auto& rp = remotePlayers_[ps.playerId];
@@ -783,10 +814,34 @@ private:
         // standing still sends a slow keepalive instead of 40 identical packets a second
         const bool moving = havePs_ && !SamePlayerState(lastPs_, ps);
         if (havePs_ && !moving && nowMs - lastPsSentMs_ < 250) return;
+        const bool idsChanged = !havePs_ || ps.modelHash != lastPs_.modelHash || ps.weaponHash != lastPs_.weaponHash;
         lastPs_ = ps;
         havePs_ = true;
         lastPsSentMs_ = nowMs;
-        net.QueueUnreliable(MsgType::PlayerState, ps);
+
+        PlayerStateQPayload q{};
+        q.timestampMs = ps.timestampMs;
+        q.posX = ps.posX; q.posY = ps.posY; q.posZ = ps.posZ;
+        q.velX = QuantI16(ps.velX, 100.0f); q.velY = QuantI16(ps.velY, 100.0f); q.velZ = QuantI16(ps.velZ, 100.0f);
+        q.heading = QuantHeading(ps.heading);
+        q.aimX = QuantI16(ps.aimX - ps.posX, 100.0f);
+        q.aimY = QuantI16(ps.aimY - ps.posY, 100.0f);
+        q.aimZ = QuantI16(ps.aimZ - ps.posZ, 100.0f);
+        q.flags = static_cast<uint16_t>(ps.flags & 0x7FFFu);
+        q.health = ps.health; q.armor = ps.armor;
+        q.vehNetId = ps.vehNetId; q.seatIndex = ps.seatIndex; q.episode = ps.episode;
+        const bool withIds = idsChanged || nowMs - lastIdsSentMs_ >= 1000;
+        uint8_t buf[sizeof(q) + PLAYER_Q_IDS_BYTES];
+        size_t len = sizeof(q);
+        if (withIds) {
+            q.flags |= QF_HAS_IDS;
+            lastIdsSentMs_ = nowMs;
+            std::memcpy(buf + sizeof(q), &ps.modelHash, 4);
+            std::memcpy(buf + sizeof(q) + 4, &ps.weaponHash, 4);
+            len += PLAYER_Q_IDS_BYTES;
+        }
+        std::memcpy(buf, &q, sizeof(q));
+        net.QueueUnreliable(MsgType::PlayerStateQ, buf, len);
     }
 
     void SendLocalBulletShot(iv::Ped localPed, NetClient& net) {
@@ -1000,15 +1055,28 @@ private:
                     } else if (wasTasked) {
                         iv::ClearCharTasks(rp.ped);
                     }
-                } else if (wantMode == 0 && nowMs - rp.lastTaskMs >= 100) {
-                    rp.lastTaskMs = nowMs;
-                    const float speed = std::sqrt(rp.state.velX * rp.state.velX + rp.state.velY * rp.state.velY);
-                    if (speed > 0.6f) {
-                        uint32_t moveMode = (rp.state.flags & PF_ON_FOOT_SPRINT) ? 4u : ((rp.state.flags & PF_ON_FOOT_RUN) ? 3u : 2u);
-                        iv::TaskGoStraightToCoord(rp.ped, target.posX + rp.state.velX * 0.4f,
-                                                  target.posY + rp.state.velY * 0.4f,
-                                                  target.posZ, moveMode, 400);
+                } else if (wantMode == 0) {
+                    // locomotion follows the measured speed (not the sender's run/sprint flags): the move state is
+                    // picked from it, the lookahead point scales with it, and a stop clears the task so the idle
+                    // animation plays instead of a ped walking in place toward its last point
+                    const float sp = std::sqrt(target.velX * target.velX + target.velY * target.velY);
+                    const bool wasMoving = rp.locoMoving;
+                    const bool moving = wasMoving ? (sp > 0.35f) : (sp > 0.6f);
+                    if (moving) {
+                        const uint32_t mode = (sp < 1.9f) ? 2u : ((sp < 4.4f) ? 3u : 4u);
+                        if (!wasMoving || mode != rp.locoMode || nowMs - rp.lastTaskMs >= 100) {
+                            rp.lastTaskMs = nowMs;
+                            rp.locoMode = static_cast<uint8_t>(mode);
+                            const float look = std::max(0.5f, sp * 0.35f) / sp;
+                            iv::TaskGoStraightToCoord(rp.ped, target.posX + target.velX * look,
+                                                      target.posY + target.velY * look,
+                                                      target.posZ, mode, 400);
+                        }
+                    } else if (wasMoving) {
+                        iv::ClearCharTasks(rp.ped);
+                        rp.lastTaskMs = nowMs;
                     }
+                    rp.locoMoving = moving;
                 }
             }
 
@@ -2254,6 +2322,7 @@ private:
     bool     havePs_ = false;
 
     uint32_t lastPsSentMs_ = 0;
+    uint32_t lastIdsSentMs_ = 0;
     uint32_t lastShotSentMs_       = 0;
     uint32_t lastWorldSendMs_      = 0;
     uint32_t lastVehSendMs_        = 0;

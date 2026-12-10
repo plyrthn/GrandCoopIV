@@ -30,6 +30,7 @@ enum class MsgType : uint8_t {
     WorldState      = 21,  // Host->S->Partners: weather, time, wanted, mission, cutscene, blips
     VehicleBatch    = 22,  // Host->S->Partners (or Partner-driven): synced vehicles
     PedBatch        = 23,  // Host->S->Partners: synced mission/combat peds
+    PlayerStateQ    = 24,  // C->S->C: PlayerState with quantized fields, see PlayerStateQPayload
     Bundle          = 25,  // Both: several unreliable messages in one datagram, see BundleSubHeader
 
     // Combat & events (reliable)
@@ -190,6 +191,29 @@ struct BundleSubHeader {
     uint16_t len;
     uint32_t senderId;
 };
+
+// Compact PlayerState: velocity in 1/100 m/s, heading as 0..360 over 16 bits, aim as a 1/100 m offset from pos.
+// modelHash and weaponHash only follow when QF_HAS_IDS is set (on change and about once a second); the receiver
+// keeps the last ones. playerId is the packet's senderId.
+enum PlayerQFlags : uint16_t {
+    QF_HAS_IDS = 1u << 15,   // flags bits 0..9 are the PlayerFlags
+};
+
+struct PlayerStateQPayload {
+    uint32_t timestampMs;
+    float    posX, posY, posZ;
+    int16_t  velX, velY, velZ;
+    uint16_t heading;
+    int16_t  aimX, aimY, aimZ;
+    uint16_t flags;
+    int16_t  health;
+    int16_t  armor;
+    uint32_t vehNetId;
+    int8_t   seatIndex;
+    uint8_t  episode;
+    // optional tail when QF_HAS_IDS: uint32 modelHash, uint32 weaponHash
+};
+static constexpr size_t PLAYER_Q_IDS_BYTES = 8;
 
 struct SyncedBlipData {
     float   x, y, z;
@@ -370,6 +394,19 @@ struct ClientUpdateNotifyPayload {
 #pragma pack(pop)
 
 // batches are sent trimmed to the records actually used instead of the full fixed array
+inline int16_t QuantI16(float v, float scale) {
+    float q = v * scale;
+    if (q > 32767.0f) q = 32767.0f;
+    if (q < -32768.0f) q = -32768.0f;
+    return static_cast<int16_t>(q >= 0.0f ? q + 0.5f : q - 0.5f);
+}
+inline uint16_t QuantHeading(float deg) {
+    float d = deg - 360.0f * static_cast<float>(static_cast<int>(deg / 360.0f));
+    if (d < 0.0f) d += 360.0f;
+    return static_cast<uint16_t>(d * (65536.0f / 360.0f)) ;
+}
+inline float DequantHeading(uint16_t q) { return static_cast<float>(q) * (360.0f / 65536.0f); }
+
 inline size_t BatchWireSize(const VehicleBatchPayload& b) {
     return offsetof(VehicleBatchPayload, vehicles) + static_cast<size_t>(b.count) * sizeof(SyncedVehicleData);
 }

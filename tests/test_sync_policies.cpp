@@ -1,6 +1,7 @@
 // Host unit tests for the pure sync policies in src/shared/sync_policies.hpp.
 // Exit code 0 = all checks pass, non-zero = at least one failure.
 
+#include "shared/protocol.hpp"
 #include "shared/sync_policies.hpp"
 
 #include <cmath>
@@ -478,6 +479,17 @@ void TestRingStamped() {
     Check(ring.Size() == 0, "stamped.clear");
 }
 
+void TestQuantization() {
+    using namespace gciv;
+    CheckNear(QuantI16(3.456f, 100.0f) * 0.01f, 3.46f, "quant.vel", 0.006f);
+    Check(QuantI16(1e9f, 100.0f) == 32767 && QuantI16(-1e9f, 100.0f) == -32768, "quant.clamp");
+    CheckNear(DequantHeading(QuantHeading(123.4f)), 123.4f, "quant.heading", 0.01f);
+    CheckNear(DequantHeading(QuantHeading(-90.0f)), 270.0f, "quant.headingNegative", 0.01f);
+    CheckNear(DequantHeading(QuantHeading(725.0f)), 5.0f, "quant.headingWrap", 0.01f);
+    Check(sizeof(PlayerStateQPayload) < sizeof(PlayerStatePayload), "quant.smaller");
+    Check(BatchWireSize(VehicleBatchPayload{}) == offsetof(VehicleBatchPayload, vehicles), "batch.emptyTrim");
+}
+
 int main() {
     TestRingBasics();
     TestRingCapacityOverflow();
@@ -485,6 +497,7 @@ int main() {
     TestRingCustomDelay();
     TestRingWraparound();
     TestRingStamped();
+    TestQuantization();
     TestTeleportSnap();
     TestExplosionDedupe();
     TestExplosionRingExpiry();

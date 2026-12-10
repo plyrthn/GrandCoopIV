@@ -378,6 +378,9 @@ private:
                 world_.OnPlayerState(ps, localId, nowMs);
                 break;
             }
+            case MsgType::PlayerStateQ:
+                world_.OnPlayerStateQ(data, len, hdr.senderId, localId, nowMs);
+                break;
             case MsgType::WorldState: {
                 if (len < sizeof(WorldStatePayload)) break;
                 WorldStatePayload ws{};
