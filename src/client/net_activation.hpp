@@ -16,6 +16,44 @@
 
 #include "iv_natives.hpp"
 
+#ifdef GCIV_DEBUG
+extern "C" {
+inline void* gcWantedTramp = nullptr;
+inline void* gcLogWantedFn = nullptr;
+inline uintptr_t gcWantedBase = 0;
+void GcWantedStub();
+}
+__asm__(
+    ".text\n"
+    ".globl _GcWantedStub\n"
+    "_GcWantedStub:\n"
+    "pushal\n"
+    "pushfl\n"
+    "pushl 0x1c(%esp)\n"
+    "leal 0x28(%esp),%eax\n"
+    "pushl %eax\n"
+    "call *_gcLogWantedFn\n"
+    "addl $8,%esp\n"
+    "popfl\n"
+    "popal\n"
+    "jmp *_gcWantedTramp\n");
+
+// sp[0]=return address, sp[1..4]=stack args. Also dumps stack words that point into the exe.
+extern "C" inline void __attribute__((cdecl)) GcLogWanted(const uint32_t* sp, uint32_t self) {
+    static int n = 0;
+    if (n++ > 200) return;
+    char line[256];
+    int len = snprintf(line, sizeof(line), "WANTEDCORE this=%08X level=%u a0=%u a2=%u send=%u ret=+%X stack:",
+                       self, sp[2], sp[1], sp[3], sp[4], static_cast<unsigned>(sp[0] - gcWantedBase));
+    for (int i = 1; i < 24 && len < 230; ++i) {
+        const uint32_t v = sp[i];
+        if (v > gcWantedBase && v < gcWantedBase + 0x1400000u)
+            len += snprintf(line + len, sizeof(line) - len, " +%X", static_cast<unsigned>(v - gcWantedBase));
+    }
+    GCIV_LOG("%s", line);
+}
+#endif
+
 namespace gciv {
 
 class NetActivation {
@@ -58,6 +96,7 @@ public:
         // The host is async: poll NETWORK_HOST_GAME_PENDING / _SUCCEEDED over the next ticks.
         DumpHostCode();
         PatchNullNetObjGetter();
+        HookWantedCore();
         DumpExeImage();
         const int episode = static_cast<int>(iv::GetCurrentEpisode());
         iv::Call<void>(0x5BEA05E2u, 16, 0, 2, 0, episode, 0);
@@ -253,6 +292,38 @@ private:
         VirtualProtect(fn, 16, oldProt, &dummy);
         FlushInstructionCache(GetCurrentProcess(), fn, 16);
         GCIV_LOG("NetActivation: null guard installed on net object getter 0x48D7B0");
+    }
+
+    // Debug: detour CWanted::SetWantedLevelCore (RVA 0x60C500, thiscall, 4 stack args: crime/ctx, level,
+    // x, sendEvent) to log who applies which level. The 10 byte prologue has no relative operands so
+    // it is copied verbatim into a trampoline.
+    void HookWantedCore() {
+#ifdef GCIV_DEBUG
+        const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+        uint8_t* fn = reinterpret_cast<uint8_t*>(base + 0x60C500u);
+        static const uint8_t orig[10] = { 0x53, 0x8B, 0x5C, 0x24, 0x08, 0x55, 0x8B, 0x6C, 0x24, 0x10 };
+        if (memcmp(fn, orig, sizeof(orig)) != 0) {
+            GCIV_LOG("NetActivation: wanted core at 0x60C500 does not match, not hooked");
+            return;
+        }
+        uint8_t* tramp = static_cast<uint8_t*>(VirtualAlloc(nullptr, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+        if (!tramp) return;
+        memcpy(tramp, orig, sizeof(orig));
+        tramp[10] = 0xE9;
+        *reinterpret_cast<int32_t*>(tramp + 11) = static_cast<int32_t>((fn + 10) - (tramp + 15));
+        gcWantedTramp = tramp;
+        gcWantedBase = base;
+        gcLogWantedFn = &GcLogWanted;
+        DWORD oldProt = 0;
+        if (!VirtualProtect(fn, 16, PAGE_EXECUTE_READWRITE, &oldProt)) return;
+        fn[0] = 0xE9;
+        *reinterpret_cast<int32_t*>(fn + 1) = static_cast<int32_t>(reinterpret_cast<uint8_t*>(&GcWantedStub) - (fn + 5));
+        for (int i = 5; i < 10; ++i) fn[i] = 0x90;
+        DWORD dummy = 0;
+        VirtualProtect(fn, 16, oldProt, &dummy);
+        FlushInstructionCache(GetCurrentProcess(), fn, 16);
+        GCIV_LOG("NetActivation: wanted core hook installed");
+#endif
     }
 
     // Debug probe: once the session is up, spawn a ped and a car and log whether they get engine
