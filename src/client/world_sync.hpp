@@ -6,6 +6,7 @@
 #include "iv_natives.hpp"
 #include "net_client.hpp"
 #include "ui_style.hpp"
+#include "world_sync_ext.hpp"
 #include "../shared/protocol.hpp"
 
 #include <algorithm>
@@ -225,6 +226,8 @@ public:
         hasWorldState_ = false;
         iv::ReleaseWeather();
         iv::ReleaseTimeOfDay();
+        radioHelper_.Reset();
+        wantedGuard_.Clear();
     }
 
     // --- Roster Events ---
@@ -278,7 +281,7 @@ public:
         rp.episode     = ps.episode;
     }
 
-    void OnWorldState(const WorldStatePayload& ws, bool isHost) {
+    void OnWorldState(const WorldStatePayload& ws, bool isHost, uint32_t nowMs) {
         if (isHost) return;
         lastWorldState_ = ws;
         hasWorldState_  = true;
@@ -300,7 +303,10 @@ public:
         iv::Player pid = iv::GetPlayerId();
         uint32_t curWanted = 0;
         iv::StoreWantedLevel(pid, &curWanted);
-        if (curWanted != ws.wantedLevel) {
+        // never during cutscenes or right after a local clear, so stars do not flicker back
+        const bool inCutscene = hostCutsceneActive_ || partnerInCutscene_;
+        if (wantedGuard_.ShouldApplyHostWanted(ws.wantedLevel, static_cast<uint8_t>(curWanted),
+                                               inCutscene, nowMs)) {
             if (ws.wantedLevel == 0) {
                 iv::ClearWantedLevel(pid);
             } else {
@@ -495,7 +501,11 @@ public:
         // 4. Update all remote players & floating nametags
         UpdateRemotePlayers(nowMs, dt, localPed, studio, isHost);
 
-        // 5. Role-specific world sync
+        // 5. Shared vehicle radio sync (Host and Partner)
+        radioHelper_.TickSharedRadioSync(nowMs, localPed, net,
+            [this, isHost](iv::Vehicle veh) { return GetNetIdForLocalVehicle(veh, isHost); });
+
+        // 6. Role-specific world sync
         if (isHost) {
             TickHost(nowMs, dt, localPed, net);
         } else {
@@ -552,6 +562,30 @@ public:
     }
     size_t GetSyncedPedCount(bool isHost) const {
         return isHost ? hostPedNetToHandle_.size() : partnerPeds_.size();
+    }
+
+    // --- Clear-wanted broadcast & extended CoopCmd dispatch ---
+    void ClearWantedAll(NetClient& net, uint32_t nowMs) {
+        ext::BroadcastClearWanted(net, nowMs, wantedGuard_);
+    }
+
+    void OnCoopCmdExt(const CoopCmdPayload& cmd, uint32_t senderId, NetClient& net, uint32_t nowMs) {
+        switch (static_cast<CoopCmdKind>(cmd.kind)) {
+            case CoopCmdKind::ClearWanted:
+                if (senderId == net.GetLocalPlayerId()) return;
+                ext::OnClearWantedCmd(wantedGuard_, nowMs);
+                break;
+            case CoopCmdKind::RadioSync: {
+                if (senderId == net.GetLocalPlayerId()) return;
+                bool isHost = net.IsHost();
+                radioHelper_.OnRemoteStation(cmd.netId, cmd.flag,
+                    [this, isHost](iv::Vehicle veh) { return GetNetIdForLocalVehicle(veh, isHost); },
+                    nowMs);
+                break;
+            }
+            default:
+                break;
+        }
     }
 
 private:
@@ -2046,6 +2080,9 @@ private:
     uint32_t          dbgBulletsRecv_     = 0;
     uint32_t          dbgRemoteShootTasks_ = 0;
     FadeRegroupState  fadeRegroup_{};
+
+    ext::RadioSyncHelper     radioHelper_;
+    policy::WantedSyncGuard  wantedGuard_;
 
     uint32_t lastPlayerSendMs_     = 0;
     uint32_t lastShotSentMs_       = 0;

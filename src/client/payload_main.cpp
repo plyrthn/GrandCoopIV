@@ -7,9 +7,11 @@
 #include "iv_natives.hpp"
 #include "config.hpp"
 #include "net_activation.hpp"
+#include "crash_guard.hpp"
 #include "net_client.hpp"
 #include "char_studio.hpp"
 #include "world_sync.hpp"
+#include "world_sync_ext.hpp"
 #include "partner_ride.hpp"
 #include "hud_menu.hpp"
 #include "../shared/protocol.hpp"
@@ -62,6 +64,10 @@ public:
         if (hostApi_.structSize >= offsetof(gciv::LoaderHostApi, uiHiddenPtr) + sizeof(hostApi_.uiHiddenPtr)) {
             hud_.SetUiHiddenOut(hostApi_.uiHiddenPtr);
         }
+        // Vectored crash guard: registered once here, unregistered in Shutdown
+        // so hot-reloading never leaves a dangling VEH pointer behind.
+        TickCrashGuard::Instance().Register();
+
         auto toastCb = [this](const std::string& msg) {
             hud_.PushToast(msg);
         };
@@ -131,6 +137,13 @@ public:
         if (!initialized_ || shuttingDown_.load()) return;
         if (inTick_.exchange(true)) return;
 
+        // GuardedTick resets `armed` on both the normal path and after a caught
+        // fault (the VEH longjmps back into it), so inTick_ is always cleared.
+        TickCrashGuard::Instance().GuardedTick([this]() { TickBody(); });
+        inTick_.store(false);
+    }
+
+    void TickBody() {
         uint32_t nowMs = GetTickCount();
         float dt = (lastTickMs_ == 0 || nowMs < lastTickMs_)
             ? 0.016f
@@ -139,19 +152,16 @@ public:
 
         // Always skip world/native work during loading screens or pause menu
         if (IVHooks::Instance().IsLoadscreenShown()) {
-            inTick_.store(false);
             return;
         }
 
         // Verify native table is live and player ped exists
         iv::Ped localPed = iv::GetLocalPlayerPed();
         if (!iv::DoesCharExist(localPed)) {
-            inTick_.store(false);
             return;
         }
 
         if (iv::IsPauseMenuActive()) {
-            inTick_.store(false);
             return;
         }
 
@@ -241,8 +251,6 @@ public:
         IVHooks::Instance().SetTickPhase("hud.Tick");
         hud_.Tick(nowMs, cfg_, net_, world_, ride_, studio_);
         IVHooks::Instance().SetTickPhase("idle");
-
-        inTick_.store(false);
     }
 
     void Shutdown() {
@@ -250,6 +258,10 @@ public:
         shuttingDown_.store(true);
         Capture::Close();
         GCIV_LOG("Payload: Shutting down cleanly for unload/hot-reload...");
+
+        // Remove the vectored handler BEFORE any teardown so a fault during
+        // shutdown can never longjmp into state we are about to free.
+        TickCrashGuard::Instance().Unregister();
 
         // Send Disconnect packet & close UDP socket cleanly
         net_.Shutdown();
@@ -352,7 +364,7 @@ private:
                 if (len < sizeof(WorldStatePayload)) break;
                 WorldStatePayload ws{};
                 std::memcpy(&ws, data, sizeof(ws));
-                world_.OnWorldState(ws, isHost);
+                world_.OnWorldState(ws, isHost, nowMs);
                 break;
             }
             case MsgType::VehicleBatch: {
@@ -491,6 +503,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ulReason, LPVOID lpReserved) {
     (void)lpReserved;
     if (ulReason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hModule);
+    } else if (ulReason == DLL_PROCESS_DETACH) {
+        // Safety net: if the DLL is unmapped without GCIV_Shutdown, never
+        // leave a dangling vectored handler pointer behind.
+        gciv::TickCrashGuard::Instance().UnregisterSilent();
     }
     return TRUE;
 }

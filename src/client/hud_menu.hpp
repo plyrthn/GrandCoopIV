@@ -368,6 +368,7 @@ private:
             { "Partner Top HUD",        cfg.partnerHud ? "ON" : "OFF",             false, false },
             { "Auto-Follow Host",       cfg.autoFollowHost ? "ON" : "OFF",         false, false },
             { "Connection Menu",        "[F9]",                                    false, false },
+            { "Clear Wanted (All Players)", conn ? "[ENTER]" : "Offline",          false, !conn },
         };
 
         int act = DrawPanelAndNavigate(focused, "GRAND COOP IV", sub, rows,
@@ -422,6 +423,12 @@ private:
 #else
                         OpenMenu(ActiveMenu::Connect);
 #endif
+                    }
+                    break;
+                case 12:
+                    if (!toggle && conn) {
+                        world.ClearWantedAll(net, nowMs);
+                        PushToast("Cleared wanted level for all players");
                     }
                     break;
                 default: break;

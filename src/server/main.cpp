@@ -1671,7 +1671,16 @@ private:
                 }
                 break;
             }
-            case gciv::CoopCmdKind::Explosion: {
+            case gciv::CoopCmdKind::Explosion:
+            case gciv::CoopCmdKind::ClearWanted:
+            case gciv::CoopCmdKind::RadioSync: {
+                if (cmd.targetPlayerId != 0 && cmd.targetPlayerId != client.id) {
+                    auto targetIt = clients_.find(cmd.targetPlayerId);
+                    if (targetIt != clients_.end()) {
+                        sendReliable(targetIt->second, gciv::MsgType::CoopCmd, client.id, &cmd, sizeof(cmd));
+                    }
+                    break;
+                }
                 for (auto& kv : clients_) {
                     if (kv.first == client.id) continue;
                     sendReliable(kv.second, gciv::MsgType::CoopCmd, client.id, &cmd, sizeof(cmd));

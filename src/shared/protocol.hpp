@@ -103,6 +103,8 @@ enum class CoopCmdKind : uint8_t {
     SwapSeatsReq      = 5, // Partner/Host: request driver/passenger swap
     NotifyToast       = 6, // S->C: display notification text
     Explosion         = 7, // Any->All: spawn explosion at x,y,z (flag = explosion type)
+    ClearWanted       = 8, // Any->All: broadcast clear wanted stars for all players
+    RadioSync         = 9, // Driver->All: shared vehicle radio change (netId=vehNetId; flag=stationIndex)
 };
 
 #pragma pack(push, 1)

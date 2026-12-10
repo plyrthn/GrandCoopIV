@@ -276,6 +276,11 @@ public:
                 iv::AddExplosion(cmd.x, cmd.y, cmd.z, static_cast<int32_t>(cmd.flag), 1.0f, false, true, true);
                 break;
             }
+            case CoopCmdKind::ClearWanted:
+            case CoopCmdKind::RadioSync: {
+                world.OnCoopCmdExt(cmd, senderId, net, nowMs);
+                break;
+            }
             default:
                 break;
         }
