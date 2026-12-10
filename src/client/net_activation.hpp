@@ -164,7 +164,7 @@ private:
     void DumpHostCode() {
 #ifdef GCIV_DEBUG
         const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
-        const uint32_t vas[] = { 0x47A670u, 0x47A740u };
+        const uint32_t vas[] = { 0x48D700u, 0x48D900u };
         for (uint32_t va : vas) {
             const uint8_t* p = reinterpret_cast<const uint8_t*>(base + (va - 0x400000));
             char line[0x200 * 2 + 1];
