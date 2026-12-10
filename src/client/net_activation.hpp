@@ -24,6 +24,7 @@ public:
     bool Tick(bool enabled) {
         if (done_) {
             PollSession();
+            SuppressWanted();
             ProbeNewEntities();
             return true;
         }
@@ -38,6 +39,7 @@ public:
         if (IVHooks::Instance().IsLoadscreenShown()) return false;
 
         ResolveSession();
+        iv::StoreWantedLevel(iv::GetPlayerId(), &baseWanted_);
         LogState("baseline");
         LogSession("baseline");
 
@@ -192,6 +194,22 @@ private:
 #endif
     }
 
+    // Hosting a Free Mode session makes the engine hand the player 6 stars about 1.7s after the
+    // session starts (seen in the NNFLOW trace). Drop anything above the pre-activation level for
+    // the first 15s so the player isn't wanted on join.
+    void SuppressWanted() {
+        if (activatedAt_ == 0 || GetTickCount() - activatedAt_ > 15000) return;
+        uint32_t w = 0;
+        iv::StoreWantedLevel(iv::GetPlayerId(), &w);
+        if (w <= baseWanted_) return;
+        iv::ClearWantedLevel(iv::GetPlayerId());
+        if (baseWanted_ > 0) {
+            iv::AlterWantedLevelNoDrop(iv::GetPlayerId(), baseWanted_);
+            iv::ApplyWantedLevelChangeNow(iv::GetPlayerId());
+        }
+        GCIV_LOG("NetActivation: wanted %u -> %u cleared at t+%ums", w, baseWanted_, GetTickCount() - activatedAt_);
+    }
+
     // 0x48D7B0 is a tiny getter, `mov ax,[ecx+0xC]; ret`, that the engine calls with a null `this` when
     // a ped has no network object (crashed after shooting a cop, read of 0xC). Rewrite it in place
     // (the 16 byte slot is int3 padded) to return 0xFFFF for a null this.
@@ -341,6 +359,7 @@ private:
     enum class Probe { Idle, Wait, Load, Check, Done };
     Probe    probe_ = Probe::Idle;
     uint32_t probeAt_ = 0;
+    uint32_t baseWanted_ = 0;
     iv::Ped  probePed_ = 0;
     iv::Vehicle probeVeh_ = 0;
     enum class Stage { Idle, Hosting, Starting, Finished };
