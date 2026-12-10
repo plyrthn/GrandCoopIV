@@ -114,6 +114,7 @@ public:
         cur.faded = iv::IsScreenFadedOut();
         cur.ped = ped;
         cur.exists = exists;
+        iv::StoreWantedLevel(iv::GetPlayerId(), &cur.wanted);
         if (sessionOk_) { cur.sType = *sessionType_; cur.nType = *newSessionType_; cur.need = *needRestart_; }
         cur.x = x; cur.y = y; cur.z = z;
 
@@ -123,11 +124,11 @@ public:
                              cur.started != last_.started || cur.gameMode != last_.gameMode ||
                              cur.loading != last_.loading || cur.faded != last_.faded ||
                              cur.ped != last_.ped || cur.exists != last_.exists ||
-                             cur.sType != last_.sType || cur.nType != last_.nType || cur.need != last_.need;
+                             cur.wanted != last_.wanted || cur.sType != last_.sType || cur.nType != last_.nType || cur.need != last_.need;
         if (changed || jumped) {
-            GCIV_DBG("NNFLOW t+%ums running=%d session=%d started=%d mode=%d loading=%d faded=%d ped=%d exists=%d pos=(%.1f,%.1f,%.1f) sess=%u new=%u need=%u cleared=%u%s",
+            GCIV_DBG("NNFLOW t+%ums running=%d session=%d started=%d mode=%d loading=%d faded=%d ped=%d exists=%d pos=(%.1f,%.1f,%.1f) sess=%u new=%u need=%u cleared=%u wanted=%u%s",
                      now - activatedAt_, cur.running, cur.session, cur.started, cur.gameMode, cur.loading, cur.faded,
-                     cur.ped, cur.exists, cur.x, cur.y, cur.z, cur.sType, cur.nType, cur.need, cleared_,
+                     cur.ped, cur.exists, cur.x, cur.y, cur.z, cur.sType, cur.nType, cur.need, cleared_, cur.wanted,
                      jumped ? " JUMP" : (haveLast_ && cur.ped != last_.ped ? " PED-CHANGED" : ""));
         }
         last_ = cur;
@@ -221,7 +222,7 @@ private:
         int gameMode = -1;
         iv::Ped ped = 0;
         float x = 0, y = 0, z = 0;
-        uint32_t sType = 0, nType = 0, need = 0;
+        uint32_t sType = 0, nType = 0, need = 0, wanted = 0;
     };
 
     volatile uint32_t* sessionType_ = nullptr;
