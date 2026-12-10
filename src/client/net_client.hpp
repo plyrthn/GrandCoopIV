@@ -2,6 +2,7 @@
 
 #include "capture.hpp"
 #include "iv_hooks.hpp"
+#include "clock.hpp"
 #include "../shared/protocol.hpp"
 
 #include <algorithm>
@@ -96,12 +97,14 @@ public:
         isHost_          = false;
         serverName_.clear();
         nextSeq_         = 1;
+        bundleLen_       = 0;
+        bundleCount_     = 0;
         pendingReliable_.clear();
         seenReliableSet_.clear();
         seenReliableOrder_.clear();
         pingMs_          = 0;
 
-        uint32_t now = GetTickCount();
+        uint32_t now = NowMs();
         connectStartMs_  = now;
         lastRecvMs_      = now;
         lastPingSentMs_  = now;
@@ -164,6 +167,44 @@ public:
         SendRaw(buf, sizeof(hdr) + len);
     }
 
+    // High rate unreliable messages are queued and sent as one Bundle datagram per tick (FlushBundle),
+    // which saves a header and a syscall per message.
+    template <typename T>
+    void QueueUnreliable(MsgType type, const T& payload) {
+        QueueUnreliable(type, &payload, sizeof(T));
+    }
+
+    void QueueUnreliable(MsgType type, const void* data, size_t len) {
+        if (sock_ == INVALID_SOCKET || state_ == NetState::Disconnected) return;
+        const size_t need = sizeof(BundleSubHeader) + len;
+        if (sizeof(PacketHeader) + need > static_cast<size_t>(MAX_PACKET_BYTES)) {
+            SendUnreliable(type, data, len);
+            return;
+        }
+        if (sizeof(PacketHeader) + bundleLen_ + need > static_cast<size_t>(MAX_PACKET_BYTES)) FlushBundle();
+        BundleSubHeader sh{};
+        sh.type     = static_cast<uint8_t>(type);
+        sh.len      = static_cast<uint16_t>(len);
+        sh.senderId = localPlayerId_;
+        std::memcpy(bundleBuf_ + bundleLen_, &sh, sizeof(sh));
+        if (data && len > 0) std::memcpy(bundleBuf_ + bundleLen_ + sizeof(sh), data, len);
+        bundleLen_ += need;
+        ++bundleCount_;
+    }
+
+    void FlushBundle() {
+        if (bundleLen_ == 0) return;
+        if (bundleCount_ == 1) {
+            BundleSubHeader sh{};
+            std::memcpy(&sh, bundleBuf_, sizeof(sh));
+            SendUnreliable(static_cast<MsgType>(sh.type), bundleBuf_ + sizeof(sh), sh.len);
+        } else {
+            SendUnreliable(MsgType::Bundle, bundleBuf_, bundleLen_);
+        }
+        bundleLen_ = 0;
+        bundleCount_ = 0;
+    }
+
     template <typename T>
     uint32_t SendReliable(MsgType type, const T& payload) {
         return SendReliable(type, &payload, sizeof(T));
@@ -189,7 +230,7 @@ public:
         if (data && len > 0) {
             std::memcpy(pkt.bytes.data() + sizeof(hdr), data, len);
         }
-        pkt.lastSentMs = GetTickCount();
+        pkt.lastSentMs = NowMs();
         pkt.retries    = 0;
 
         SendRaw(pkt.bytes.data(), pkt.bytes.size());
@@ -386,6 +427,9 @@ private:
     uint32_t    hostPlayerId_    = 0;
     bool        isHost_          = false;
     uint32_t    nextSeq_         = 1;
+    uint8_t     bundleBuf_[MAX_PACKET_BYTES] = {};
+    size_t      bundleLen_       = 0;
+    uint8_t     bundleCount_     = 0;
     uint32_t    pingMs_          = 0;
     uint32_t    connectStartMs_  = 0;
     uint32_t    lastRecvMs_      = 0;

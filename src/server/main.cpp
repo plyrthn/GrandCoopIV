@@ -544,6 +544,11 @@ struct ClientSession {
     uint32_t nextServerSeq = 1;
     std::vector<PendingReliable> pendingReliable;
 
+    // unreliable gameplay messages waiting to go out as one Bundle datagram (see flushBundles)
+    uint8_t  outBundle[gciv::MAX_PACKET_BYTES] = {};
+    size_t   outBundleLen = 0;
+    uint8_t  outBundleCount = 0;
+
     std::deque<uint32_t> seenSeqOrder;
     std::unordered_set<uint32_t> seenSeqSet;
 
@@ -685,6 +690,7 @@ public:
                 }
             }
 
+            flushBundles();
             tick(nowMs());
         }
 
@@ -993,6 +999,48 @@ private:
         sendUnreliableRaw(client.addr, type, client.nextServerSeq++, senderId, payload, payloadLen);
     }
 
+    // gameplay relays are queued per recipient and flushed once per receive pass, so a Bundle from one
+    // client turns into one Bundle per other client instead of one datagram per message
+    void queueGameplay(ClientSession& client, gciv::MsgType type, uint32_t senderId,
+                       const void* payload, size_t payloadLen) {
+        const size_t need = sizeof(gciv::BundleSubHeader) + payloadLen;
+        if (sizeof(gciv::PacketHeader) + need > static_cast<size_t>(gciv::MAX_PACKET_BYTES)) {
+            sendUnreliable(client, type, senderId, payload, payloadLen);
+            return;
+        }
+        if (sizeof(gciv::PacketHeader) + client.outBundleLen + need > static_cast<size_t>(gciv::MAX_PACKET_BYTES)) {
+            flushBundle(client);
+        }
+        gciv::BundleSubHeader sh{};
+        sh.type = static_cast<uint8_t>(type);
+        sh.len = static_cast<uint16_t>(payloadLen);
+        sh.senderId = senderId;
+        std::memcpy(client.outBundle + client.outBundleLen, &sh, sizeof(sh));
+        if (payload && payloadLen > 0) {
+            std::memcpy(client.outBundle + client.outBundleLen + sizeof(sh), payload, payloadLen);
+        }
+        client.outBundleLen += need;
+        ++client.outBundleCount;
+    }
+
+    void flushBundle(ClientSession& client) {
+        if (client.outBundleLen == 0) return;
+        if (client.outBundleCount == 1) {
+            gciv::BundleSubHeader sh{};
+            std::memcpy(&sh, client.outBundle, sizeof(sh));
+            sendUnreliable(client, static_cast<gciv::MsgType>(sh.type), sh.senderId,
+                           client.outBundle + sizeof(sh), sh.len);
+        } else {
+            sendUnreliable(client, gciv::MsgType::Bundle, 0, client.outBundle, client.outBundleLen);
+        }
+        client.outBundleLen = 0;
+        client.outBundleCount = 0;
+    }
+
+    void flushBundles() {
+        for (auto& kv : clients_) flushBundle(kv.second);
+    }
+
     void sendToast(ClientSession& client, const std::string& text) {
         gciv::CoopCmdPayload cmd{};
         cmd.kind = static_cast<uint8_t>(gciv::CoopCmdKind::NotifyToast);
@@ -1198,6 +1246,10 @@ private:
             }
         }
 
+        handleClientMessage(client, msgType, payload, payloadLen);
+    }
+
+    void handleClientMessage(ClientSession& client, gciv::MsgType msgType, const uint8_t* payload, size_t payloadLen) {
         switch (msgType) {
             case gciv::MsgType::Ping:
                 handlePing(client, payload, payloadLen);
@@ -1241,6 +1293,21 @@ private:
             case gciv::MsgType::TelemetryLog:
                 handleTelemetryLog(client, payload, payloadLen);
                 break;
+            case gciv::MsgType::Bundle: {
+                size_t off = 0;
+                while (off + sizeof(gciv::BundleSubHeader) <= payloadLen) {
+                    gciv::BundleSubHeader sh{};
+                    std::memcpy(&sh, payload + off, sizeof(sh));
+                    off += sizeof(sh);
+                    if (sh.len > payloadLen - off) break;
+                    const auto subType = static_cast<gciv::MsgType>(sh.type);
+                    if (subType != gciv::MsgType::Bundle && clients_.count(client.id)) {
+                        handleClientMessage(client, subType, payload + off, sh.len);
+                    }
+                    off += sh.len;
+                }
+                break;
+            }
             default:
                 break;
         }
@@ -1439,7 +1506,7 @@ private:
 
         for (auto& kv : clients_) {
             if (kv.first == client.id) continue;
-            sendUnreliable(kv.second, gciv::MsgType::PlayerState, client.id, &st, sizeof(st));
+            queueGameplay(kv.second, gciv::MsgType::PlayerState, client.id, &st, sizeof(st));
         }
     }
 
@@ -1459,7 +1526,7 @@ private:
 
         for (auto& kv : clients_) {
             if (kv.first == hostPlayerId_) continue;
-            sendUnreliable(kv.second, gciv::MsgType::WorldState, client.id, &ws, sizeof(ws));
+            queueGameplay(kv.second, gciv::MsgType::WorldState, client.id, &ws, sizeof(ws));
         }
     }
 
@@ -1482,8 +1549,8 @@ private:
         if (client.id == hostPlayerId_) {
             for (auto& kv : clients_) {
                 if (kv.first == hostPlayerId_) continue;
-                sendUnreliable(kv.second, gciv::MsgType::VehicleBatch, client.id,
-                               &batch, sizeof(batch));
+                queueGameplay(kv.second, gciv::MsgType::VehicleBatch, client.id,
+                              &batch, gciv::BatchWireSize(batch));
             }
             return;
         }
@@ -1511,8 +1578,8 @@ private:
 
         for (auto& kv : clients_) {
             if (kv.first == client.id) continue;
-            sendUnreliable(kv.second, gciv::MsgType::VehicleBatch, client.id,
-                           &filtered, sizeof(filtered));
+            queueGameplay(kv.second, gciv::MsgType::VehicleBatch, client.id,
+                          &filtered, gciv::BatchWireSize(filtered));
         }
     }
 
@@ -1536,7 +1603,7 @@ private:
 
         for (auto& kv : clients_) {
             if (kv.first == hostPlayerId_) continue;
-            sendUnreliable(kv.second, gciv::MsgType::PedBatch, client.id, &batch, sizeof(batch));
+            queueGameplay(kv.second, gciv::MsgType::PedBatch, client.id, &batch, gciv::BatchWireSize(batch));
         }
     }
 

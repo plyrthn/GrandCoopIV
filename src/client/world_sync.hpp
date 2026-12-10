@@ -294,7 +294,7 @@ public:
         pose.velY    = ps.velY;
         pose.velZ    = ps.velZ;
         pose.heading = ps.heading;
-        rp.poses.Push(pose, nowMs);
+        rp.poses.PushStamped(pose, ps.timestampMs, nowMs);
     }
 
     void OnWorldState(const WorldStatePayload& ws, bool isHost, uint32_t nowMs) {
@@ -352,7 +352,7 @@ public:
                 entry.data.ownerPlayerId = senderId;
                 entry.buf.Push(batch.timestampMs, nowMs, PoseOf(vd));
                 entry.lastRecvMs = nowMs;
-                PushVehiclePose(entry, vd, nowMs);
+                PushVehiclePose(entry, vd, batch.timestampMs, nowMs);
                 auto hit = hostVehNetToHandle_.find(vd.netId);
                 if (hit != hostVehNetToHandle_.end() && iv::DoesVehicleExist(hit->second)) {
                     entry.handle = hit->second;
@@ -370,7 +370,7 @@ public:
             entry.data       = vd;
             entry.buf.Push(batch.timestampMs, nowMs, PoseOf(vd));
             entry.lastRecvMs = nowMs;
-            PushVehiclePose(entry, vd, nowMs);
+            PushVehiclePose(entry, vd, batch.timestampMs, nowMs);
         }
     }
 
@@ -385,7 +385,7 @@ public:
             entry.data       = pd;
             entry.buf.Push(batch.timestampMs, nowMs, PoseOf(pd));
             entry.lastRecvMs = nowMs;
-            PushPedPose(entry, pd, nowMs);
+            PushPedPose(entry, pd, batch.timestampMs, nowMs);
         }
     }
 
@@ -401,7 +401,7 @@ public:
         auto it = remotePlayers_.find(bs.shooterPlayerId);
         if (it != remotePlayers_.end()) {
             RemotePlayer& rp = it->second;
-            rp.shootUntilMs = GetTickCount() + 300;
+            rp.shootUntilMs = NowMs() + 300;
             rp.shootX = bs.toX; rp.shootY = bs.toY; rp.shootZ = bs.toZ;
         }
     }
@@ -641,7 +641,7 @@ private:
         return id;
     }
 
-    static void PushVehiclePose(SyncedVehicleEntry& e, const SyncedVehicleData& vd, uint32_t nowMs) {
+    static void PushVehiclePose(SyncedVehicleEntry& e, const SyncedVehicleData& vd, uint32_t senderMs, uint32_t nowMs) {
         ext::VehiclePose vp{};
         vp.posX = vd.posX;
         vp.posY = vd.posY;
@@ -653,10 +653,10 @@ private:
         vp.qy = vd.qy;
         vp.qz = vd.qz;
         vp.qw = vd.qw;
-        e.poses.Push(vp, nowMs);
+        e.poses.PushStamped(vp, senderMs, nowMs);
     }
 
-    static void PushPedPose(SyncedPedEntry& e, const SyncedPedData& pd, uint32_t nowMs) {
+    static void PushPedPose(SyncedPedEntry& e, const SyncedPedData& pd, uint32_t senderMs, uint32_t nowMs) {
         ext::PedPose pp{};
         pp.posX    = pd.posX;
         pp.posY    = pd.posY;
@@ -665,7 +665,7 @@ private:
         pp.velY    = pd.velY;
         pp.velZ    = pd.velZ;
         pp.heading = pd.heading;
-        e.poses.Push(pp, nowMs);
+        e.poses.PushStamped(pp, senderMs, nowMs);
     }
 
     // Priority anchors for Host entity batches: the Host plus every connected
@@ -697,6 +697,21 @@ private:
             return;
         }
         iv::GetOffsetFromCharInWorldCoords(ped, 0.0f, 40.0f, 0.5f, &outX, &outY, &outZ);
+    }
+
+    static bool SamePlayerState(const PlayerStatePayload& a, const PlayerStatePayload& b) {
+        auto sq = [](float v) { return v * v; };
+        if (a.flags != b.flags || a.weaponHash != b.weaponHash || a.modelHash != b.modelHash ||
+            a.health != b.health || a.armor != b.armor || a.vehNetId != b.vehNetId || a.seatIndex != b.seatIndex)
+            return false;
+        if (sq(a.posX - b.posX) + sq(a.posY - b.posY) + sq(a.posZ - b.posZ) > 0.02f * 0.02f) return false;
+        if (sq(a.velX - b.velX) + sq(a.velY - b.velY) + sq(a.velZ - b.velZ) > 0.05f * 0.05f) return false;
+        float dh = std::fabs(a.heading - b.heading);
+        if (dh > 180.0f) dh = 360.0f - dh;
+        if (dh > 1.0f) return false;
+        if ((b.flags & (PF_AIMING | PF_SHOOTING)) != 0 &&
+            sq(a.aimX - b.aimX) + sq(a.aimY - b.aimY) + sq(a.aimZ - b.aimZ) > 0.1f * 0.1f) return false;
+        return true;
     }
 
     void SendLocalPlayerState(uint32_t nowMs, iv::Ped localPed, NetClient& net, bool isHost) {
@@ -764,7 +779,14 @@ private:
             }
         }
         ps.flags = flags;
-        net.SendUnreliable(MsgType::PlayerState, ps);
+
+        // standing still sends a slow keepalive instead of 40 identical packets a second
+        const bool moving = havePs_ && !SamePlayerState(lastPs_, ps);
+        if (havePs_ && !moving && nowMs - lastPsSentMs_ < 250) return;
+        lastPs_ = ps;
+        havePs_ = true;
+        lastPsSentMs_ = nowMs;
+        net.QueueUnreliable(MsgType::PlayerState, ps);
     }
 
     void SendLocalBulletShot(iv::Ped localPed, NetClient& net) {
@@ -778,6 +800,7 @@ private:
 
     // --- Remote Player Spawning, Smooth Interpolation & Nametags ---
     void UpdateRemotePlayers(uint32_t nowMs, float dt, iv::Ped localPed, CharStudio& studio, bool isHost) {
+        (void)dt;
         float lx = 0, ly = 0, lz = 0;
         iv::GetCharCoordinates(localPed, &lx, &ly, &lz);
 
@@ -930,13 +953,10 @@ private:
                                                cz - target.posZ, rp.poses.teleportSnapDist)) {
                     iv::SetCharCoordinatesNoOffset(rp.ped, target.posX, target.posY, target.posZ);
                     iv::SetCharHeading(rp.ped, target.heading);
-                } else if (d > 0.03f) {
-                    float a = 1.0f - std::exp(-25.0f * dt);
-                    iv::SetCharCoordinatesNoOffset(rp.ped,
-                                                   Math::Lerp(cx, target.posX, a),
-                                                   Math::Lerp(cy, target.posY, a),
-                                                   Math::Lerp(cz, target.posZ, a));
-                    iv::SetCharHeading(rp.ped, Math::LerpAngleDeg(ch, target.heading, a));
+                } else if (d > 0.01f) {
+                    // the snapshot ring already interpolates, a second smoothing stage only adds lag
+                    iv::SetCharCoordinatesNoOffset(rp.ped, target.posX, target.posY, target.posZ);
+                    iv::SetCharHeading(rp.ped, target.heading);
                 }
 
                 // Ducking & combat/locomotion tasks (throttled to avoid animation reset)
@@ -1211,7 +1231,7 @@ private:
             }
 
             batch.count = outCount;
-            net.SendUnreliable(MsgType::VehicleBatch, batch);
+            net.QueueUnreliable(MsgType::VehicleBatch, &batch, BatchWireSize(batch));
         };
 
         // Batch 0: top candidates as the authoritative full snapshot.
@@ -1388,7 +1408,7 @@ private:
                 dst.flags = f;
             }
             batch.count = outCount;
-            net.SendUnreliable(MsgType::PedBatch, batch);
+            net.QueueUnreliable(MsgType::PedBatch, &batch, BatchWireSize(batch));
         };
 
         // Batch 0: top peds as the authoritative full snapshot.
@@ -1809,7 +1829,7 @@ private:
         batch.count          = 1;
         batch.isFullSnapshot = 0;
         PackVehicleData(v, netId, net.GetLocalPlayerId(), false, true, isNight, batch.vehicles[0]);
-        net.SendUnreliable(MsgType::VehicleBatch, batch);
+        net.QueueUnreliable(MsgType::VehicleBatch, &batch, BatchWireSize(batch));
     }
 
     void UpdatePartnerSyncedPeds(uint32_t nowMs, float dt, iv::Ped localPed, NetClient& net) {
@@ -2228,6 +2248,12 @@ private:
     policy::WantedSyncGuard  wantedGuard_;
 
     uint32_t lastPlayerSendMs_     = 0;
+
+    PlayerStatePayload lastPs_{};
+
+    bool     havePs_ = false;
+
+    uint32_t lastPsSentMs_ = 0;
     uint32_t lastShotSentMs_       = 0;
     uint32_t lastWorldSendMs_      = 0;
     uint32_t lastVehSendMs_        = 0;

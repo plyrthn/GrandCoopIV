@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <cstddef>
 #include <cstring>
 
 namespace gciv {
@@ -29,6 +30,7 @@ enum class MsgType : uint8_t {
     WorldState      = 21,  // Host->S->Partners: weather, time, wanted, mission, cutscene, blips
     VehicleBatch    = 22,  // Host->S->Partners (or Partner-driven): synced vehicles
     PedBatch        = 23,  // Host->S->Partners: synced mission/combat peds
+    Bundle          = 25,  // Both: several unreliable messages in one datagram, see BundleSubHeader
 
     // Combat & events (reliable)
     BulletShot      = 30,  // C->S->C: muzzle pos -> impact pos, weaponHash
@@ -179,6 +181,14 @@ struct PlayerStatePayload {
     int8_t   seatIndex;    // -1 = driver, 0..3 = passenger
     uint8_t  episode;
     uint16_t reserved;
+};
+
+// Bundle payload: repeated [BundleSubHeader][payload]. Only unreliable gameplay types are bundled.
+struct BundleSubHeader {
+    uint8_t  type;
+    uint8_t  reserved;
+    uint16_t len;
+    uint32_t senderId;
 };
 
 struct SyncedBlipData {
@@ -358,6 +368,14 @@ struct ClientUpdateNotifyPayload {
 };
 
 #pragma pack(pop)
+
+// batches are sent trimmed to the records actually used instead of the full fixed array
+inline size_t BatchWireSize(const VehicleBatchPayload& b) {
+    return offsetof(VehicleBatchPayload, vehicles) + static_cast<size_t>(b.count) * sizeof(SyncedVehicleData);
+}
+inline size_t BatchWireSize(const PedBatchPayload& b) {
+    return offsetof(PedBatchPayload, peds) + static_cast<size_t>(b.count) * sizeof(SyncedPedData);
+}
 
 static_assert(sizeof(PacketHeader) + sizeof(VehicleBatchPayload) <= MAX_PACKET_BYTES, "VehicleBatch exceeds MTU");
 static_assert(sizeof(PacketHeader) + sizeof(PedBatchPayload) <= MAX_PACKET_BYTES, "PedBatch exceeds MTU");

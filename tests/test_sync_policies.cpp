@@ -62,7 +62,7 @@ void TestRingBasics() {
 }
 
 void TestRingCapacityOverflow() {
-    gciv::policy::SnapshotRing<Pose> ring;
+    gciv::policy::SnapshotRing<Pose, 8> ring;
     for (int i = 0; i < 10; ++i) {
         ring.Push(Pose{static_cast<float>(i), 0, 0}, static_cast<uint32_t>(1000 + i * 100));
     }
@@ -454,12 +454,37 @@ void TestCrashThrottleWraparound() {
 
 } // namespace
 
+void TestRingStamped() {
+    // steady 25 ms sender, arrivals jittering up to 20 ms late: delay settles near 1.5*interval+jitter+10
+    gciv::policy::SnapshotRing<Pose> ring;
+    uint32_t sender = 5000;
+    for (int i = 0; i < 200; ++i) {
+        uint32_t jitter = (i % 5 == 0) ? 20 : 2;
+        ring.PushStamped(Pose{static_cast<float>(i), 0, 0}, sender, sender + 30 + jitter);
+        sender += 25;
+    }
+    Check(ring.renderDelayMs >= 45 && ring.renderDelayMs <= 90, "stamped.delayInRange");
+    // sample times follow the sender cadence, not arrival jitter: bracket is exact at a sender time
+    float alpha = 0, extrap = 0;
+    Pose a{}, b{};
+    const uint32_t newestMapped = (sender - 25) + 30;   // offset settles on the fastest transit
+    Check(ring.Sample(newestMapped + ring.renderDelayMs, a, b, alpha, extrap), "stamped.sample");
+    Check(a.x >= 198.0f, "stamped.sampleNearNewest");
+    // a late burst raises the delay quickly
+    uint32_t before = ring.renderDelayMs;
+    for (int i = 0; i < 6; ++i) { ring.PushStamped(Pose{}, sender, sender + 30 + 80); sender += 25; }
+    Check(ring.renderDelayMs > before, "stamped.delayGrowsOnJitter");
+    ring.Clear();
+    Check(ring.Size() == 0, "stamped.clear");
+}
+
 int main() {
     TestRingBasics();
     TestRingCapacityOverflow();
     TestRingInterpolation();
     TestRingCustomDelay();
     TestRingWraparound();
+    TestRingStamped();
     TestTeleportSnap();
     TestExplosionDedupe();
     TestExplosionRingExpiry();

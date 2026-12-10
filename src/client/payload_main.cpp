@@ -4,6 +4,7 @@
 
 #include "capture.hpp"
 #include "iv_hooks.hpp"
+#include "clock.hpp"
 #include "iv_natives.hpp"
 #include "config.hpp"
 #include "net_activation.hpp"
@@ -144,7 +145,7 @@ public:
     }
 
     void TickBody() {
-        uint32_t nowMs = GetTickCount();
+        uint32_t nowMs = NowMs();
         float dt = (lastTickMs_ == 0 || nowMs < lastTickMs_)
             ? 0.016f
             : Math::Clamp(static_cast<float>(nowMs - lastTickMs_) * 0.001f, 0.001f, 0.1f);
@@ -247,6 +248,7 @@ public:
         studio_.Tick(nowMs, isConn, net_.IsHost());
         IVHooks::Instance().SetTickPhase("world.Tick");
         world_.Tick(nowMs, dt, net_, studio_, cfg_);
+        net_.FlushBundle();
         IVHooks::Instance().SetTickPhase("ride.Tick");
         ride_.Tick(nowMs, net_, world_);
         IVHooks::Instance().SetTickPhase("hud.Tick");
@@ -313,6 +315,21 @@ private:
         const bool isHost = net_.IsHost();
 
         switch (type) {
+            case MsgType::Bundle: {
+                size_t off = 0;
+                while (off + sizeof(BundleSubHeader) <= len) {
+                    BundleSubHeader sh{};
+                    std::memcpy(&sh, data + off, sizeof(sh));
+                    off += sizeof(sh);
+                    if (sh.len > len - off) break;
+                    PacketHeader sub = hdr;
+                    sub.type     = sh.type;
+                    sub.senderId = sh.senderId;
+                    if (static_cast<MsgType>(sh.type) != MsgType::Bundle) HandlePacket(sub, data + off, sh.len, nowMs);
+                    off += sh.len;
+                }
+                break;
+            }
             case MsgType::Welcome: {
                 if (len < sizeof(WelcomePayload)) break;
                 WelcomePayload w{};
@@ -369,16 +386,20 @@ private:
                 break;
             }
             case MsgType::VehicleBatch: {
-                if (len < sizeof(VehicleBatchPayload)) break;
+                constexpr size_t kVehHdr = offsetof(VehicleBatchPayload, vehicles);
+                if (len < kVehHdr) break;
                 VehicleBatchPayload vb{};
-                std::memcpy(&vb, data, sizeof(vb));
+                std::memcpy(&vb, data, std::min(len, sizeof(vb)));
+                if (vb.count > MAX_VEHICLES_PER_BATCH || len < BatchWireSize(vb)) break;
                 world_.OnVehicleBatch(vb, hdr.senderId, localId, isHost, nowMs);
                 break;
             }
             case MsgType::PedBatch: {
-                if (len < sizeof(PedBatchPayload)) break;
+                constexpr size_t kPedHdr = offsetof(PedBatchPayload, peds);
+                if (len < kPedHdr) break;
                 PedBatchPayload pb{};
-                std::memcpy(&pb, data, sizeof(pb));
+                std::memcpy(&pb, data, std::min(len, sizeof(pb)));
+                if (pb.count > MAX_PEDS_PER_BATCH || len < BatchWireSize(pb)) break;
                 world_.OnPedBatch(pb, isHost, nowMs);
                 break;
             }

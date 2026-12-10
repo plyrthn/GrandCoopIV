@@ -34,18 +34,23 @@ inline float ClampMs(uint32_t deltaMs, uint32_t maxMs) {
 // SnapshotRing: render-delayed snapshot buffer with interpolation, bounded
 // extrapolation and teleport-snap detection. Wrap-safe on 32-bit timestamps.
 // ---------------------------------------------------------------------------
-template <typename T, std::size_t Capacity = 8>
+template <typename T, std::size_t Capacity = 16>
 class SnapshotRing {
 public:
     using ValueType = T;
 
-    uint32_t renderDelayMs    = 90;
+    uint32_t renderDelayMs    = 90;   // fixed with Push, adaptive with PushStamped
+    uint32_t minDelayMs       = 45;
+    uint32_t maxDelayMs       = 200;
     float    maxExtrapSec     = 0.15f;
     float    teleportSnapDist = 18.0f;
 
     void Clear() {
         count_ = 0;
         head_  = 0;
+        hasOffset_ = false;
+        lastSenderMs_ = 0;
+        jitterMs_ = 0.0f;
     }
 
     std::size_t Size() const { return count_; }
@@ -63,6 +68,39 @@ public:
         e.timeMs   = recvMs;
         head_      = (head_ + 1) % Capacity;
         if (count_ < Capacity) ++count_;
+    }
+
+    // Push using the sender's own timestamp. Samples are placed on our clock with a transit offset (the lowest
+    // seen, slowly relaxed so clock drift is followed), so network jitter no longer shifts the sample times.
+    // The render delay follows the measured send interval and jitter instead of a fixed number.
+    void PushStamped(const T& sample, uint32_t senderMs, uint32_t recvMs) {
+        const double d = static_cast<double>(static_cast<int32_t>(recvMs - senderMs));
+        if (!hasOffset_) {
+            offset_    = d;
+            hasOffset_ = true;
+        } else {
+            offset_ = (d < offset_) ? d : offset_ + 0.1;
+            if (d > offset_) {
+                const float over = static_cast<float>(d - offset_);
+                jitterMs_ = (over > jitterMs_) ? over : jitterMs_ * 0.98f;
+            }
+        }
+        if (lastSenderMs_ != 0) {
+            const int32_t dt = TimeDiffMs(senderMs, lastSenderMs_);
+            if (dt > 0 && dt < 500) intervalMs_ += (static_cast<float>(dt) - intervalMs_) * 0.1f;
+        }
+        lastSenderMs_ = senderMs;
+
+        float want = intervalMs_ * 1.5f + jitterMs_ + 10.0f;
+        if (want < minDelayMs) want = static_cast<float>(minDelayMs);
+        if (want > maxDelayMs) want = static_cast<float>(maxDelayMs);
+        // grow fast so a jitter spike does not starve the ring, shrink slowly so the picture does not stretch
+        int32_t cur = static_cast<int32_t>(renderDelayMs);
+        const int32_t w = static_cast<int32_t>(want);
+        if (w > cur) cur += (w - cur > 6) ? 6 : (w - cur);
+        else if (w < cur) cur -= 1;
+        renderDelayMs = static_cast<uint32_t>(cur);
+        Push(sample, senderMs + static_cast<uint32_t>(static_cast<int64_t>(offset_)));
     }
 
     // Sample the pose to render at `nowMs - renderDelayMs`.
@@ -127,6 +165,11 @@ private:
     };
 
     std::array<Entry, Capacity> buf_{};
+    double   offset_       = 0.0;
+    bool     hasOffset_    = false;
+    float    jitterMs_     = 0.0f;
+    float    intervalMs_   = 40.0f;
+    uint32_t lastSenderMs_ = 0;
     std::size_t head_  = 0;
     std::size_t count_ = 0;
 };
