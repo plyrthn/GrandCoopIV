@@ -336,13 +336,13 @@ void TestPriorityRanker() {
 void TestCollisionDamageGuard() {
     using gciv::policy::CollisionAndDamageGuard;
 
-    Check(CollisionAndDamageGuard::ShouldRelaxRemotePlayerCollision(1.0f, false, false),
+    Check(CollisionAndDamageGuard::ShouldRelaxRemotePlayerCollision(0.6f, false, false),
           "coll.relax.bothOnFootClose");
     Check(CollisionAndDamageGuard::ShouldRelaxRemotePlayerCollision(0.0f, false, false),
           "coll.relax.sameSpot");
-    Check(!CollisionAndDamageGuard::ShouldRelaxRemotePlayerCollision(1.15f, false, false),
+    Check(!CollisionAndDamageGuard::ShouldRelaxRemotePlayerCollision(0.7f, false, false),
           "coll.relax.atThreshold");
-    Check(CollisionAndDamageGuard::ShouldRelaxRemotePlayerCollision(1.14f, false, false),
+    Check(CollisionAndDamageGuard::ShouldRelaxRemotePlayerCollision(0.69f, false, false),
           "coll.relax.justUnderThreshold");
     Check(!CollisionAndDamageGuard::ShouldRelaxRemotePlayerCollision(-0.5f, false, false),
           "coll.relax.negativeDist");

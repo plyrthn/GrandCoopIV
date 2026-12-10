@@ -506,8 +506,8 @@ public:
         // 1. Update smooth fade regroup state machine (if active)
         TickFadeRegroup(nowMs, localPed);
 
-        // 2. Broadcast local player state at 20 Hz
-        if (nowMs - lastPlayerSendMs_ >= 50) {
+        // 2. Broadcast local player state at 40 Hz
+        if (nowMs - lastPlayerSendMs_ >= 25) {
             lastPlayerSendMs_ = nowMs;
             SendLocalPlayerState(nowMs, localPed, net, isHost);
         }
@@ -980,7 +980,7 @@ private:
                     } else if (wasTasked) {
                         iv::ClearCharTasks(rp.ped);
                     }
-                } else if (wantMode == 0 && nowMs - rp.lastTaskMs >= 200) {
+                } else if (wantMode == 0 && nowMs - rp.lastTaskMs >= 100) {
                     rp.lastTaskMs = nowMs;
                     const float speed = std::sqrt(rp.state.velX * rp.state.velX + rp.state.velY * rp.state.velY);
                     if (speed > 0.6f) {
@@ -1039,14 +1039,14 @@ private:
             SendHostWorldState(nowMs, net);
         }
 
-        // 3. Broadcast VehicleBatch at 20 Hz
-        if (nowMs - lastVehSendMs_ >= 50) {
+        // 3. Broadcast VehicleBatch at 30 Hz
+        if (nowMs - lastVehSendMs_ >= 33) {
             lastVehSendMs_ = nowMs;
             SendHostVehicleBatch(nowMs, localPed, net);
         }
 
-        // 4. Broadcast PedBatch at 15 Hz
-        if (nowMs - lastPedSendMs_ >= 66) {
+        // 4. Broadcast PedBatch at 25 Hz
+        if (nowMs - lastPedSendMs_ >= 40) {
             lastPedSendMs_ = nowMs;
             SendHostPedBatch(nowMs, localPed, net);
         }

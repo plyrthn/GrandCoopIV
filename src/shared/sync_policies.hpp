@@ -326,7 +326,7 @@ public:
     static bool ShouldRelaxRemotePlayerCollision(float distToLocalM,
                                                  bool remoteInVeh, bool localInVeh) {
         return !remoteInVeh && !localInVeh &&
-               distToLocalM >= 0.0f && distToLocalM < 1.15f;
+               distToLocalM >= 0.0f && distToLocalM < 0.7f;
     }
 
     static bool ShouldRelayPartnerVehicleDamage(bool localInVehicle, bool localShooting,
