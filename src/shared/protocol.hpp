@@ -211,6 +211,8 @@ struct PlayerStateQPayload {
     uint32_t vehNetId;
     int8_t   seatIndex;
     uint8_t  episode;
+    uint8_t  moveSpeed;   // the ped's own ground speed in 1/20 m/s, drives the remote walk/run blend
+    uint8_t  reserved;
     // optional tail when QF_HAS_IDS: uint32 modelHash, uint32 weaponHash
 };
 static constexpr size_t PLAYER_Q_IDS_BYTES = 8;

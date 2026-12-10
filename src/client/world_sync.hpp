@@ -301,6 +301,7 @@ public:
         ps.aimX = q.posX + q.aimX * 0.01f; ps.aimY = q.posY + q.aimY * 0.01f; ps.aimZ = q.posZ + q.aimZ * 0.01f;
         ps.health = q.health; ps.armor = q.armor;
         ps.vehNetId = q.vehNetId; ps.seatIndex = q.seatIndex; ps.episode = q.episode;
+        ps.reserved = q.moveSpeed;
         OnPlayerState(ps, localId, nowMs);
     }
 
@@ -830,6 +831,7 @@ private:
         q.flags = static_cast<uint16_t>(ps.flags & 0x7FFFu);
         q.health = ps.health; q.armor = ps.armor;
         q.vehNetId = ps.vehNetId; q.seatIndex = ps.seatIndex; q.episode = ps.episode;
+        q.moveSpeed = static_cast<uint8_t>(std::min(255.0f, speed * 20.0f));
         const bool withIds = idsChanged || nowMs - lastIdsSentMs_ >= 1000;
         uint8_t buf[sizeof(q) + PLAYER_Q_IDS_BYTES];
         size_t len = sizeof(q);
@@ -1059,7 +1061,9 @@ private:
                     // locomotion follows the measured speed (not the sender's run/sprint flags): the move state is
                     // picked from it, the lookahead point scales with it, and a stop clears the task so the idle
                     // animation plays instead of a ped walking in place toward its last point
-                    const float sp = std::sqrt(target.velX * target.velX + target.velY * target.velY);
+                    // the sender's own ground speed when it sent one, else the velocity
+                    const float velSp = std::sqrt(target.velX * target.velX + target.velY * target.velY);
+                    const float sp = rp.state.reserved ? rp.state.reserved * 0.05f : velSp;
                     const bool wasMoving = rp.locoMoving;
                     const bool moving = wasMoving ? (sp > 0.35f) : (sp > 0.6f);
                     if (moving) {
@@ -1067,7 +1071,7 @@ private:
                         if (!wasMoving || mode != rp.locoMode || nowMs - rp.lastTaskMs >= 100) {
                             rp.lastTaskMs = nowMs;
                             rp.locoMode = static_cast<uint8_t>(mode);
-                            const float look = std::max(0.5f, sp * 0.35f) / sp;
+                            const float look = std::max(0.5f, sp * 0.35f) / std::max(velSp, 0.01f);
                             iv::TaskGoStraightToCoord(rp.ped, target.posX + target.velX * look,
                                                       target.posY + target.velY * look,
                                                       target.posZ, mode, 400);
